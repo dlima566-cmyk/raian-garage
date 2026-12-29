@@ -195,7 +195,29 @@ const RG = (() => {
     return { status: "ativo", daysLeft, expiresAt: String(raw) };
   }
 
-  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus };
+  // Painel: faturamento (receitas lançadas) do período + contadores do pátio.
+  function dashboardStats(state, period = "hoje", now = new Date()) {
+    const hoje = iso(now);
+    const ontemD = new Date(now); ontemD.setDate(ontemD.getDate() - 1);
+    const seteD = new Date(now); seteD.setDate(seteD.getDate() - 6);
+    const inPeriod = d => period === "ontem" ? d === iso(ontemD)
+      : period === "7dias" ? (d >= iso(seteD) && d <= hoje) : d === hoje;
+    const revenue = (state.finance || [])
+      .filter(f => f.kind === "receita" && inPeriod(f.date))
+      .reduce((a, f) => a + (Number(f.value) || 0), 0);
+    const orders = state.orders || [];
+    const counts = {
+      parafazer: orders.filter(o => o.status === "aguardando").length,
+      servico: orders.filter(o => ["lavando", "finalizando"].includes(o.status)).length,
+      concluido: orders.filter(o => o.status === "pronto").length,
+      pago: orders.filter(o => o.status === "entregue").length
+    };
+    const todayOrders = orders.filter(o => o.date === hoje && o.status !== "cancelada")
+      .sort((a, b) => String(a.time).localeCompare(String(b.time)));
+    return { revenue, counts, todayOrders };
+  }
+
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, dashboardStats };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RG;
@@ -233,6 +255,9 @@ let user = null;           // {name, role: 'dono'|'socio', email?}
 let view = "public";       // public | login | app
 let tab = "inicio";
 let pub = { serviceId: null, date: null, time: null };
+let dashPeriod = "hoje";   // hoje | ontem | 7dias
+let dashHide = false;      // olho do faturamento
+let patioFilter = null;    // parafazer | servico | concluido | pago
 
 
 const $ = sel => document.querySelector(sel);
@@ -532,8 +557,14 @@ function renderApp() {
     <button class="btn ghost small" data-action="logout">Sair</button>
   </header>
   <main class="wrap">${VIEWS[tab]()}</main>
-  <nav class="bottomnav">${TABS.filter(([id]) => id !== "config" || isOwner()).map(([id, ico, label]) =>
-    `<button class="${tab === id ? "active" : ""}" data-action="tab" data-id="${id}"><span class="ico">${ico}</span>${label}</button>`).join("")}</nav>`;
+  <nav class="bottomnav">
+    <button class="${tab === "inicio" ? "active" : ""}" data-action="tab" data-id="inicio"><span class="ico">🏠</span>Início</button>
+    <button class="${tab === "patio" ? "active" : ""}" data-action="tab" data-id="patio"><span class="ico">🚗</span>Pátio</button>
+    <button class="nav-plus" data-action="new-order" aria-label="Nova ordem">+</button>
+    <button class="${tab === "ordens" ? "active" : ""}" data-action="tab" data-id="ordens"><span class="ico">🧾</span>OS</button>
+    <button class="${tab === "agenda" ? "active" : ""}" data-action="tab" data-id="agenda"><span class="ico">📅</span>Agenda</button>
+    <button class="${["inicio","patio","ordens","agenda"].includes(tab) ? "" : "active"}" data-action="mais"><span class="ico">•••</span>Mais</button>
+  </nav>`;
 }
 const todayIso = () => iso(new Date());
 const monthOf = d => String(d).slice(0, 7);
@@ -542,29 +573,65 @@ function financeSum(filter) { return state.finance.filter(filter).reduce((a, f) 
 const VIEWS = {
   inicio() {
     const t = todayIso(), m = monthOf(t);
-    const dayRev = financeSum(f => f.date === t && f.kind === "receita");
+    const stats = RG.dashboardStats(state, dashPeriod);
     const monRev = financeSum(f => monthOf(f.date) === m && f.kind === "receita");
-    const inPatio = state.orders.filter(o => !["entregue", "cancelada"].includes(o.status)).length;
     const pend = state.bookings.filter(b => b.status === "pendente");
     const goalPct = Math.min(100, state.settings.goals.monthly ? monRev / state.settings.goals.monthly * 100 : 0);
-    return `<h1>Olá, ${esc(user.name)} 👋</h1>
-    <div class="grid2" style="margin-top:14px">
-      <div class="kpi"><span>Receita de hoje</span><b>${money(dayRev)}</b><span>meta ${money(state.settings.goals.daily)}</span></div>
-      <div class="kpi"><span>Receita do mês</span><b>${money(monRev)}</b><span>meta ${money(state.settings.goals.monthly)}</span></div>
-      <div class="kpi"><span>Carros no pátio</span><b>${inPatio}</b></div>
-      <div class="kpi"><span>Solicitações pendentes</span><b>${pend.length}</b></div>
+    const periodLabel = { hoje: "de hoje", ontem: "de ontem", "7dias": "dos últimos 7 dias" }[dashPeriod];
+    const counter = (id, ico, label, n) => `<button class="dash-counter" data-action="patio-filter" data-id="${id}">
+      <span class="dash-counter-ico">${ico}</span><span class="dash-counter-label">${label}</span><b>${n}</b></button>`;
+    return `<div class="dash-head"><div><h1 class="dash-title">Painel</h1>
+      <p class="muted small">Visão geral da Raian Garage · Olá, ${esc(user.name)} 👋</p></div>
+      <img class="dash-logo" src="assets/logo.svg" alt=""></div>
+    <section class="dash-revenue">
+      <div class="row"><span class="dash-revenue-label"><span class="dash-coin">$</span> Faturamento ${periodLabel}</span>
+        <button class="dash-eye" data-action="dash-eye" aria-label="${dashHide ? "Mostrar" : "Ocultar"} faturamento">${dashHide ? "🙈" : "👁️"}</button></div>
+      <div class="dash-revenue-value">${dashHide ? "R$ ••••••" : money(stats.revenue)}</div>
+      <p class="dash-revenue-sub">Meta do mês: ${money(state.settings.goals.monthly)} · ${goalPct.toFixed(0)}% alcançado</p>
+      <div class="dash-periods">
+        ${[["hoje","Hoje"],["ontem","Ontem"],["7dias","Últimos 7 dias"]].map(([id,label]) =>
+          `<button class="${dashPeriod === id ? "active" : ""}" data-action="dash-period" data-id="${id}">${label}</button>`).join("")}
+      </div>
+    </section>
+    <div class="dash-actions">
+      <button data-action="new-order"><span class="dash-action-ico">🧾</span>+ Nova OS</button>
+      <button data-action="new-booking"><span class="dash-action-ico">📅</span>+ Novo Agendamento</button>
+      <button data-action="new-quote"><span class="dash-action-ico">📋</span>+ Novo Orçamento</button>
     </div>
-    <h2>Meta do mês</h2><div class="progress"><i style="width:${goalPct}%"></i></div>
-    <p class="small muted" style="margin-top:6px">${goalPct.toFixed(0)}% de ${money(state.settings.goals.monthly)}</p>
-    ${pend.length ? `<h2>⏳ Aguardando confirmação</h2>${pend.map(bookingCard).join("")}` : ""}
-    <h2>Ações rápidas</h2>
-    <div class="row wrapflex">
-      <button class="btn" data-action="new-order">➕ Nova ordem</button>
-      <button class="btn ghost" data-action="tab" data-id="agenda">📅 Agenda</button>
-      <button class="btn ghost" data-action="share-link">🔗 Link de agendamento</button>
-    </div>`;
+    <div class="dash-section-head"><h2><span class="dash-dot"></span>CARROS NO PÁTIO</h2>
+      <button class="dash-seeall" data-action="tab" data-id="patio">Ver todos ›</button></div>
+    <div class="dash-counters">
+      ${counter("parafazer", "🚗", "Para fazer", stats.counts.parafazer)}
+      ${counter("servico", "🔧", "Em serviço", stats.counts.servico)}
+      ${counter("concluido", "✅", "Concluído", stats.counts.concluido)}
+      ${counter("pago", "💲", "Pago", stats.counts.pago)}
+    </div>
+    <div class="dash-section-head"><h2><span class="dash-dot"></span>AGENDAMENTOS DE HOJE</h2>
+      <button class="dash-seeall" data-action="tab" data-id="agenda">Ver todos ›</button></div>
+    ${stats.todayOrders.length ? stats.todayOrders.map(o => `<button class="dash-appt" data-action="open-order" data-id="${o.id}">
+        <span class="dash-appt-time">🕐 ${esc(o.time)}</span>
+        <span class="dash-appt-info"><b>${esc(o.clientName)}</b><small>${esc(o.vehicle)}${o.plate ? " · " + esc(o.plate) : ""} · ${STATUS[o.status]}</small></span>
+        <span class="dash-appt-arrow">›</span></button>`).join("")
+      : `<div class="card empty">Nenhum carro agendado para hoje.</div>`}
+    ${pend.length ? `<div class="dash-section-head"><h2><span class="dash-dot"></span>AGUARDANDO CONFIRMAÇÃO (${pend.length})</h2></div>${pend.map(bookingCard).join("")}` : ""}
+    <p style="margin-top:16px"><button class="btn ghost block" data-action="share-link">🔗 Compartilhar link de agendamento</button></p>`;
   },
   patio() {
+    const groups = {
+      parafazer: ["Para fazer", ["aguardando"]],
+      servico: ["Em serviço", ["lavando", "finalizando"]],
+      concluido: ["Concluído", ["pronto"]],
+      pago: ["Pago", ["entregue"]]
+    };
+    if (patioFilter && groups[patioFilter]) {
+      const [label, statuses] = groups[patioFilter];
+      const list = state.orders.filter(o => statuses.includes(o.status));
+      return `<h1>🚗 Pátio</h1>
+        <p class="row" style="margin:12px 0"><span class="badge orange">${label} · ${list.length}</span>
+        <button class="btn ghost small" data-action="patio-clear">Ver pátio todo</button>
+        <button class="btn small grow" data-action="new-order">➕ Nova ordem</button></p>
+        ${list.length ? list.map(orderCard).join("") : `<div class="card empty">Nenhum carro aqui.</div>`}`;
+    }
     const cols = ["aguardando", "lavando", "finalizando", "pronto"];
     return `<h1>🚗 Pátio</h1><p style="margin:12px 0"><button class="btn" data-action="new-order">➕ Nova ordem</button></p>` +
       cols.map(st => {
@@ -772,8 +839,10 @@ function clientList(q) {
 }
 
 // ----- ordem / checklist / PDF -----
-function newOrderModal() {
-  modal(`<h2>➕ Nova ordem / orçamento</h2>
+function newOrderModal(kind = "os") {
+  const titles = { os: "➕ Nova OS", agendamento: "📅 Novo agendamento", orcamento: "📋 Novo orçamento" };
+  const createLabels = { os: "Criar ordem", agendamento: "Agendar", orcamento: "Criar orçamento" };
+  modal(`<h2>${titles[kind] || titles.os}</h2>
     <label>Cliente</label><input id="no-name"><label>WhatsApp</label><input id="no-whats" inputmode="tel">
     <label>Carro</label><input id="no-vehicle"><label>Placa</label><input id="no-plate" style="text-transform:uppercase">
     <label>Data</label><input id="no-date" type="date" value="${todayIso()}">
@@ -785,7 +854,7 @@ function newOrderModal() {
     <label>Desconto (R$)</label><input id="no-discount" inputmode="decimal" value="0">
     <div class="row" style="margin-top:16px">
       <button class="btn ghost grow" data-action="modal-close">Voltar</button>
-      <button class="btn grow" data-action="create-order">Criar ordem</button></div>`);
+      <button class="btn grow" data-action="create-order">${createLabels[kind] || createLabels.os}</button></div>`);
 }
 const photoCache = {};
 async function photoUrl(p) {
@@ -932,7 +1001,19 @@ document.addEventListener("click", async e => {
   if (a === "install-app") return installApp();
   if (a === "do-login") return doLogin();
   if (a === "logout") return doLogout();
-  if (a === "tab") { tab = id; return renderApp(); }
+  if (a === "tab") { closeModal(); tab = id; return renderApp(); }
+  if (a === "mais") {
+    modal(`<h2>Mais</h2><div class="mais-grid">${TABS.filter(([tid]) => tid !== "config" || isOwner())
+      .map(([tid, ico, label]) => `<button class="${tab === tid ? "active" : ""}" data-action="tab" data-id="${tid}"><span>${ico}</span>${label}</button>`).join("")}</div>
+      <p style="margin-top:14px"><button class="btn ghost block" data-action="modal-close">Fechar</button></p>`);
+    return;
+  }
+  if (a === "dash-period") { dashPeriod = id; return renderApp(); }
+  if (a === "dash-eye") { dashHide = !dashHide; return renderApp(); }
+  if (a === "patio-filter") { patioFilter = id; tab = "patio"; return renderApp(); }
+  if (a === "patio-clear") { patioFilter = null; return renderApp(); }
+  if (a === "new-booking") return newOrderModal("agendamento");
+  if (a === "new-quote") return newOrderModal("orcamento");
   if (a === "share-link") {
     const url = location.origin + location.pathname;
     if (navigator.share) navigator.share({ title: "Raian Garage — agendamento", url }).catch(() => {});

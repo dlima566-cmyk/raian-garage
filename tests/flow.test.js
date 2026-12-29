@@ -51,6 +51,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   d.querySelector("#li-pass").value = "demo123";
   await click('[data-action="do-login"]');
   ok("Ruan entrou como sócio", txt().includes("Ruan") && txt().includes("Funcionário/Sócio"));
+  ok("painel novo: faturamento, ações e contadores",
+    txt().includes("Faturamento de hoje") && txt().includes("+ Nova OS") &&
+    txt().includes("CARROS NO PÁTIO") && txt().includes("AGENDAMENTOS DE HOJE"));
+  ok("barra inferior com + central e Mais",
+    !!d.querySelector(".bottomnav .nav-plus") && !!d.querySelector('[data-action="mais"]'));
+  await click('[data-action="dash-period"][data-id="7dias"]');
+  ok("seletor de período troca o faturamento", txt().includes("Faturamento dos últimos 7 dias"));
+  await click('[data-action="dash-eye"]');
+  ok("olho oculta o faturamento", txt().includes("R$ ••••••"));
+  await click('[data-action="patio-filter"][data-id="servico"]');
+  ok("contador abre pátio filtrado", txt().includes("Em serviço") && txt().includes("Ver pátio todo"));
+  await click('[data-action="tab"][data-id="inicio"]');
   ok("solicitação do cliente chegou pendente", txt().includes("Teste Fluxo"));
 
   // recusar -> Voltar mantém
@@ -67,10 +79,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await click('[data-action="reject-confirm"]');
   ok("Sim, recusar remove dos pendentes", !d.querySelector("main").textContent.includes("Teste Fluxo"));
 
-  // Ruan vê financeiro, sem Config
+  // Ruan vê financeiro (pelo Mais), sem Config
+  await click('[data-action="mais"]');
+  ok("Ruan sem aba Config", !d.querySelector('[data-action="tab"][data-id="config"]'));
   await click('[data-action="tab"][data-id="financeiro"]');
   ok("Ruan vê financeiro/comissões", txt().includes("Financeiro") && txt().includes("Comissões do mês"));
-  ok("Ruan sem aba Config", !d.querySelector('[data-action="tab"][data-id="config"]'));
 
   // checklist câmera-only + PDF
   await click('[data-action="tab"][data-id="patio"]');
@@ -88,6 +101,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await click('[data-action="go-login"]');
   d.querySelector("#li-user").value = "raian"; d.querySelector("#li-pass").value = "demo123";
   await click('[data-action="do-login"]');
+  await click('[data-action="mais"]');
   ok("Raian dono com aba Config", !!d.querySelector('[data-action="tab"][data-id="config"]'));
   await click('[data-action="tab"][data-id="config"]');
   ok("config com horários/vagas e limpar exemplos", txt().includes("Horários e vagas") && txt().includes("Limpar dados de exemplo"));

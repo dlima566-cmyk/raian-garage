@@ -107,5 +107,30 @@ ok("sem documento de licença = ativo sem aviso",
   RG.licenseStatus({}, licNow).status === "ativo" &&
   RG.licenseStatus({ expiresAt: "data-errada" }, licNow).status === "ativo");
 
+// painel: faturamento por período + contadores do pátio
+const st4 = RG.seedState(licNow); // 29/12/2026
+st4.finance = [
+  { kind: "receita", value: 100, date: "2026-12-29" },
+  { kind: "receita", value: 50, date: "2026-12-28" },
+  { kind: "receita", value: 30, date: "2026-12-23" },
+  { kind: "receita", value: 999, date: "2026-12-22" },
+  { kind: "despesa", value: 40, date: "2026-12-29" }
+];
+st4.orders = [
+  { status: "aguardando", date: "2026-12-29", time: "09:00" },
+  { status: "lavando", date: "2026-12-29", time: "08:00" },
+  { status: "finalizando", date: "2026-12-28", time: "08:00" },
+  { status: "pronto", date: "2026-12-29", time: "07:30" },
+  { status: "entregue", date: "2026-12-29", time: "07:00" },
+  { status: "cancelada", date: "2026-12-29", time: "10:00" }
+];
+ok("painel faturamento hoje = 100 (despesa fora)", RG.dashboardStats(st4, "hoje", licNow).revenue === 100);
+ok("painel faturamento ontem = 50", RG.dashboardStats(st4, "ontem", licNow).revenue === 50);
+ok("painel faturamento 7 dias = 180", RG.dashboardStats(st4, "7dias", licNow).revenue === 180);
+const cnt = RG.dashboardStats(st4, "hoje", licNow).counts;
+ok("painel contadores 1/2/1/1", cnt.parafazer === 1 && cnt.servico === 2 && cnt.concluido === 1 && cnt.pago === 1);
+ok("painel agendamentos de hoje sem cancelada, ordenados",
+  RG.dashboardStats(st4, "hoje", licNow).todayOrders.map(o => o.time).join() === "07:00,07:30,08:00,09:00");
+
 console.log(`\n${pass} passaram, ${fail} falharam`);
 process.exit(fail ? 1 : 0);
