@@ -1,115 +1,119 @@
-# Raian Garage — versão limpa (fora do Muse)
+# Raian Garage — Estética Automotiva
 
-Sistema de gestão + agendamento online da **Raian Garage — Estética Automotiva**.
-Site estático (sem build) para **GitHub Pages** + backend gratuito **Supabase**
-(Auth + Postgres com RLS + Storage para fotos do checklist).
+Sistema de gestão da loja + link público de agendamento.
+Site estático (sem build) para **GitHub Pages** + backend gratuito **Firebase**
+(Google, plano Spark — não pausa por falta de uso).
 
-> ⚠️ Enquanto o `config.js` estiver vazio, o app abre em **MODO DEMONSTRAÇÃO**
-> (dados de exemplo só naquele aparelho; login `raian`/`ruan`, senha `demo123`).
-> Não use o modo demo com dados reais da loja.
+Sem configuração no `config.js`, o app abre em **MODO DEMONSTRAÇÃO**:
+dados de exemplo só no aparelho, login `raian` / `ruan`, senha `demo123`.
+Com a configuração do Firebase preenchida, vira o sistema real:
+login da equipe, dados salvos na nuvem, vitrine pública e fotos do checklist.
 
-## Passo a passo para colocar no ar (David)
+> Dica: se o navegador traduzir o console do Firebase, os nomes dos botões
+> mudam de idioma, mas ficam no mesmo lugar. Em caso de dúvida, mande print.
 
-### 1. Criar o projeto no Supabase (grátis)
-1. Acesse https://supabase.com → **Start your project** → crie conta (pode ser com GitHub).
-2. **New project**: nome `raian-garage`, crie uma senha forte para o banco (guarde),
-   região **South America (São Paulo)** se aparecer.
-3. Aguarde o projeto ficar pronto (~2 min).
+## Colocar no ar com Firebase (uma vez só)
 
-### 2. Criar as tabelas e a segurança
-1. No menu do projeto: **SQL Editor** → **New query**.
-2. Abra o arquivo `supabase/schema.sql` desta pasta, copie **tudo**, cole e clique **Run**.
-3. Deve terminar sem erro. Isso cria tabelas, RLS, funções da vitrine,
-   bucket privado de fotos e já cadastra serviços/horários da loja.
+### 1. Criar o projeto (grátis, sem cartão)
+1. Acesse https://console.firebase.google.com e entre com a conta Google.
+2. **Adicionar projeto** → nome: `raian-garage` → continuar.
+3. Google Analytics: pode **desativar** (não precisa) → **Criar projeto**.
 
-### 3. Criar os acessos do Raian e do Ruan
-1. Menu **Authentication → Users → Add user → Create new user**:
-   - Raian: e-mail dele + senha que ele vai usar (marque *Auto Confirm User*).
-   - Ruan: e-mail dele + senha dele (marque *Auto Confirm User*).
-2. Ainda em **Users**, copie o **UID** de cada um.
-3. Volte ao **SQL Editor**, cole o trecho abaixo trocando os UUIDs, e **Run**:
+### 2. Ativar login por e-mail/senha
+1. Menu esquerdo: **Criação → Authentication** → **Começar**.
+2. Aba **Método de login** → **E-mail/senha** → ativar o primeiro botão → **Salvar**.
+3. Aba **Usuários** → **Adicionar usuário**, um de cada vez:
+   - `raian@raian-garage.com` + senha do Raian
+   - `ruan@raian-garage.com` + senha do Ruan
+   (são e-mails de login; não precisam existir como caixa de correio)
+4. Anote o **UID** de cada um (coluna "UID do usuário") — vai usar no passo 5.
 
-```sql
-insert into public.profiles (id, name, role) values
-  ('UUID-DO-RAIAN', 'Raian', 'dono'),
-  ('UUID-DO-RUAN',  'Ruan',  'socio')
-on conflict (id) do update set name = excluded.name, role = excluded.role;
-```
+### 3. Criar o banco (Firestore) e colar as regras
+1. Menu esquerdo: **Criação → Firestore Database** → **Criar banco de dados**.
+2. Escolha **Iniciar no modo de produção** → local `southamerica-east1` (São Paulo) → **Ativar**.
+3. Aba **Regras**: apague o conteúdo, cole tudo do arquivo
+   `firebase/firestore.rules` desta pasta e clique **Publicar**.
 
-- **Raian (dono)**: tudo, inclusive configurações, acessos e exclusões.
-- **Ruan (funcionário/sócio)**: vê financeiro, relatórios, metas e comissões;
-  não mexe em configurações nem exclui registros sensíveis.
-- Trocar senha depois: **Authentication → Users** (ou "Forgot password" se
-  configurar e-mail; por padrão, o David redefine pelo painel).
+### 4. Fotos do checklist (sem custo, sem ativar nada)
+Não precisa ativar o Firebase Storage (em projeto novo ele exige plano
+pago). As fotos do checklist são comprimidas no próprio celular
+(máx. ~1280px, JPEG) e salvas no Firestore, na coleção `photos`,
+protegidas pelas mesmas regras do passo 3 — só a equipe logada acessa.
 
-### 4. Ligar o site ao Supabase
-1. No Supabase: **Settings → API**. Copie **Project URL** e a chave **anon public**.
-2. Abra `config.js` nesta pasta e cole:
+### 5. Criar os perfis da equipe (papéis)
+No **Firestore Database → Dados**:
+1. **Iniciar coleção** → ID da coleção: `profiles`.
+2. Primeiro documento: **ID do documento = UID do Raian** (do passo 2.4), campos:
+   - `name` (string): `Raian`
+   - `role` (string): `dono`
+3. Na coleção `profiles`, **Adicionar documento**: ID = UID do Ruan, campos:
+   - `name`: `Ruan`
+   - `role`: `socio`
 
-```js
-window.RAIAN_CONFIG = {
-  supabaseUrl: "https://SEU-PROJETO.supabase.co",
-  supabaseAnonKey: "eyJ... (chave anon)"
-};
-```
+Raian (dono) acessa tudo, inclusive Config e exclusões. Ruan (funcionário/sócio)
+vê financeiro, relatórios, metas e comissões, sem a aba Config.
 
-A chave **anon pode** ficar no site — quem protege os dados é o RLS.
-**NUNCA** cole a chave `service_role` no site nem no GitHub.
+### 6. Registrar o app web e ligar o site
+1. Na página inicial do projeto, clique no ícone **`</>`** (Web).
+2. Apelido: `raian-garage-web` → **Registrar app** (não precisa Hosting).
+3. O Firebase mostra um bloco `firebaseConfig = { apiKey: ..., ... }`.
+   Copie os valores para o `firebaseConfig` do arquivo `config.js` desta pasta.
+   Essa configuração pode ficar pública no site: quem protege os dados são
+   as regras do passo 3.
+4. Publique os arquivos atualizados no GitHub Pages (push na `main`).
 
-### 5. Publicar no GitHub Pages
-1. Crie um repositório novo (ex.: `raian-garage`) na conta `dlima566-cmyk`.
-2. Envie **todos os arquivos desta pasta** para a raiz do repositório
-   (index.html na raiz — não dentro de subpasta).
-3. No repositório: **Settings → Pages → Source: Deploy from a branch**,
-   branch `main`, pasta `/ (root)` → **Save**.
-4. Em ~1 min o site fica em `https://dlima566-cmyk.github.io/raian-garage/`
-   (troque `raian-garage` pelo nome do repo). Ao atualizar arquivos,
-   o celular pode mostrar a versão antiga: feche e reabra, ou acrescente
-   `?v=2` no link na primeira divulgação de cada atualização.
-
-### 6. Testar com o Raian (antes de divulgar)
-- [ ] Abrir o link no celular dele (sem Muse): vitrine com logo, serviços e horários.
-- [ ] Solicitar um agendamento de teste como cliente → aparece em **Agenda** como pendente.
-- [ ] Entrar como Raian, confirmar → vira ordem no **Pátio**; testar **Recusar → Voltar** e **Recusar → Sim**.
-- [ ] Entrar como Ruan: financeiro visível, sem aba **Config**.
-- [ ] Checklist: **Tirar foto agora** abre a câmera direto (sem galeria) e a foto salva.
-- [ ] Gerar **PDF/imprimir** de uma ordem e conferir logo/dados.
-- [ ] Botões de WhatsApp abrem com a mensagem pronta.
-- [ ] Ajustar preços reais em **Serviços** e desligar o aviso "tabela em atualização".
-- [ ] Instalar na tela inicial (menu do navegador → *Adicionar à tela inicial*).
+### 7. Primeiro acesso e conferência
+1. Abra o site, **Área da loja**, entre como Raian. No primeiro login o
+   sistema cria sozinho a estrutura (`shop/state`), a vitrine pública
+   (`shop/public`) e os dados de exemplo marcados.
+2. Confira: vitrine sem login com os 5 serviços e horários de sábado/domingo;
+   agendamento de teste chegando pendente na Agenda; confirmar e recusar
+   (Recusar → Voltar mantém; Recusar → Sim recusa); login do Ruan vendo o
+   financeiro e sem Config; checklist abrindo a câmera direto (sem galeria)
+   e a foto salvando; PDF com a logo e sem CNPJ; botões de WhatsApp abrindo
+   com a mensagem pronta; instalar na tela inicial (PWA).
+3. Em **Config → Limpar dados de exemplo** quando for começar pra valer.
+   Ajuste os preços reais em **Serviços** e desligue o aviso
+   "tabela em atualização" quando a tabela estiver fechada.
 
 ## Como funciona / segurança
 
-- **Cliente (sem conta)**: só enxerga a vitrine (logo, serviços, horários,
-  contato) e os horários livres. Não vê agenda, clientes nem financeiro:
-  o banco nem deixa o público ler as tabelas — só duas funções controladas
-  (`get_public_shop`, `submit_booking`), e a solicitação é validada no
-  servidor (dia aberto, almoço, antecedência, capacidade).
-- **Disponibilidade real**: calculada por duração do serviço, capacidade
-  (2 carros), almoço 12:00–13:30, sábado/domingo 07:00–18:00, dias
-  bloqueados, passado e antecedência mínima de 60 min. Solicitação
-  pendente **não** segura vaga; ao confirmar, o sistema revalida e avisa
-  se lotou (encaixe só com confirmação).
-- **Checklist só com câmera ao vivo** (`capture="environment"`, sem galeria):
-  foto como prova do estado do carro na entrada. Fotos ficam em bucket
-  **privado** do Supabase, acessível só para a equipe logada.
-- **WhatsApp**: botões abrem o WhatsApp com mensagem pronta (grátis).
-  Envio automático exigiria a API oficial paga — não está incluído.
-- **Dados**: estado operacional em `app_state` (JSON) + `booking_requests`,
-  tudo com RLS por papel. Backup: Supabase faz backup diário no plano pago;
-  no grátis, exporte de vez em quando em **Table Editor → app_state → Export**
-  (ou peça para o Black montar uma rotina de exportação).
-- **Preços atuais são fictícios** (R$ 50/90/120/80/180) e editáveis em
-  **Serviços**; a vitrine avisa "tabela em atualização" até desligarem.
-- **Sem CNPJ** por enquanto: o campo existe em Config, vazio não aparece
-  na vitrine nem no PDF.
+- **Vitrine pública** (sem login) lê só o documento `shop/public`: serviços,
+  horários, contato e ocupação anonimizada (data/hora/serviço) — nunca nome,
+  telefone ou placa de cliente. Esse documento é atualizado automaticamente
+  toda vez que a equipe salva algo no sistema.
+- **Solicitação de agendamento** cria um documento em `booking_requests`
+  com campos validados pelas regras e status `pendente`; pendente não
+  segura vaga. A loja confirma ou recusa na Agenda.
+- **Disponibilidade real**: grade calculada pela duração do serviço,
+  capacidade (2 carros), almoço 12:00–13:30, sábado/domingo 07:00–18:00,
+  antecedência mínima, janela de 30 dias e dias bloqueados.
+- **Plano B**: se a vitrine ou o envio falhar por conexão, o cliente vê o
+  botão **Agendar pelo WhatsApp** com a mensagem pronta — agendamento não
+  se perde.
+- **Checklist**: foto só pela câmera na hora (sem galeria), comprimida
+  no celular e salva no Firestore (coleção `photos`), acessível só para
+  a equipe logada. A ordem guarda só o id da foto.
+- **Senhas**: ficam no Firebase Authentication. Esqueceu? Como os e-mails
+  são só de login, a troca é pelo console: Authentication → Usuários →
+  menu do usuário → redefinir senha / excluir e recriar (recriando, o UID
+  muda: atualize o documento em `profiles`).
+- **Backup**: de tempos em tempos, exporte os dados — Firestore Database →
+  Dados → documento `shop/state` (copie o conteúdo) ou use
+  Configurações do projeto → Contas de serviço / exportação do Firestore.
+  Guarde a cópia fora do Firebase.
+- **Limites do plano grátis (Spark)**: folgados para uma loja (50 mil
+  leituras/dia e 1 GB no Firestore, fotos incluídas). Sem pausa por
+  inatividade — pode ficar a semana fechada que o fim de semana funciona.
 
 ## Arquivos
 
 | Arquivo | O quê |
 |---|---|
-| `index.html`, `styles.css`, `app.js` | o app inteiro (vitrine + área da loja) |
-| `config.js` | URL + chave anon do Supabase (editar sem rebuild) |
-| `manifest.webmanifest`, `sw.js`, `assets/` | PWA instalável + logo/ícones |
-| `supabase/schema.sql` | banco, RLS, funções, bucket e seed da loja |
-| `tests/logic.test.js` | testes da disponibilidade/comissão (`node tests/logic.test.js`) |
+| `index.html`, `styles.css`, `app.js` | o sistema inteiro (vitrine + área da loja) |
+| `config.js` | `firebaseConfig` (editar sem rebuild; vazio = demonstração) |
+| `firebase/firestore.rules` | regras de segurança do banco (colar no console) |
+| `assets/` | logo e ícones |
+| `manifest.webmanifest`, `sw.js` | instalar na tela inicial (PWA) + cache |
+| `tests/logic.test.js` | testes da lógica: `node tests/logic.test.js` |
+| `tests/flow.test.js` | testes de fluxo em modo demo (jsdom, servidor local na 8791) |

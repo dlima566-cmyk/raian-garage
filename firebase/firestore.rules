@@ -1,0 +1,74 @@
+rules_version = '2';
+// Raian Garage — regras do Firestore.
+// Público (sem login): lê SÓ shop/public e cria solicitação pendente.
+// Equipe (autenticado com documento em profiles): resto.
+// Escrita de profiles: só o dono (primeiros perfis são criados
+// manualmente no console do Firebase, que ignora estas regras).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function hasProfile() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+    function profile() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+    function isOwner() { return hasProfile() && profile().role == 'dono'; }
+
+    // Vitrine pública: serviços/horários/contato/ocupação anonimizada.
+    match /shop/public {
+      allow read: if true;
+      allow write: if hasProfile();
+    }
+
+    // Estado operacional completo da loja (clientes, ordens, financeiro).
+    match /shop/state {
+      allow read, write: if hasProfile();
+    }
+
+    // Papéis da equipe: dono | socio.
+    match /profiles/{uid} {
+      allow read: if hasProfile();
+      allow write: if isOwner();
+    }
+
+    // Solicitações do link público de agendamento.
+    match /booking_requests/{id} {
+      allow create: if
+        request.resource.data.keys().hasOnly(
+          ['clientName', 'whatsapp', 'vehicle', 'plate', 'serviceId', 'date', 'time', 'status', 'createdAt']) &&
+        request.resource.data.clientName is string &&
+        request.resource.data.clientName.size() >= 1 &&
+        request.resource.data.clientName.size() <= 80 &&
+        request.resource.data.whatsapp is string &&
+        request.resource.data.whatsapp.matches('[0-9]{10,13}') &&
+        request.resource.data.vehicle is string &&
+        request.resource.data.vehicle.size() >= 1 &&
+        request.resource.data.vehicle.size() <= 60 &&
+        request.resource.data.plate is string &&
+        request.resource.data.plate.size() <= 10 &&
+        request.resource.data.serviceId is string &&
+        request.resource.data.serviceId.size() >= 1 &&
+        request.resource.data.serviceId.size() <= 60 &&
+        request.resource.data.date is string &&
+        request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+        request.resource.data.time is string &&
+        request.resource.data.time.matches('[0-9]{2}:[0-9]{2}') &&
+        request.resource.data.status == 'pendente' &&
+        request.resource.data.createdAt is string;
+      allow read, update: if hasProfile();
+      allow delete: if isOwner();
+    }
+
+    // Fotos do checklist comprimidas (base64), só equipe logada.
+    match /photos/{id} {
+      allow read, write: if hasProfile();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

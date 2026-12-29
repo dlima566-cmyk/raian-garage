@@ -1,14 +1,18 @@
 // ============================================================
 // Raian Garage — configuração (edite aqui, sem rebuild)
-// 1) Crie o projeto no Supabase e rode supabase/schema.sql
-// 2) Cole abaixo a URL do projeto e a chave "anon public"
-//    (Settings → API no painel do Supabase)
-// A chave anon PODE ficar no site: quem protege os dados é o
-// RLS no banco. NUNCA cole aqui a chave service_role.
-// Enquanto estiver vazio, o app abre em MODO DEMONSTRAÇÃO
-// (dados só neste aparelho, login demo — ver README).
+// Projeto Firebase do David (plano Spark, gratuito).
+// Essa configuração PODE ficar no site: quem protege os dados
+// são as regras em firebase/firestore.rules.
+// As fotos do checklist ficam comprimidas no Firestore
+// (coleção photos) — sem Firebase Storage, sem plano pago.
 // ============================================================
 window.RAIAN_CONFIG = {
-  supabaseUrl: "https://ljbnxfhfttirbqullduw.supabase.co",
-  supabaseAnonKey: "sb_publishable_KrQS2oOTbXQwnpPBeY0T2Q_j8hqXTtU"
+  firebaseConfig: {
+    apiKey: "AIzaSyBVUdYNT8kbrYBYD3x_g3McE-nECQFXO8o",
+    authDomain: "raian-garage.firebaseapp.com",
+    projectId: "raian-garage",
+    storageBucket: "raian-garage.firebasestorage.app",
+    messagingSenderId: "276799417573",
+    appId: "1:276799417573:web:de3c6aa2dc5bd50b4eb80c"
+  }
 };

@@ -1,6 +1,6 @@
-// Service worker simples: cache do app shell (não guarda dados do Supabase).
-const CACHE = "raian-garage-v4";
-const SHELL = ["./", "index.html", "styles.css?v=4", "app.js?v=4", "config.js?v=4",
+// Service worker simples: cache do app shell (não guarda dados do Firebase).
+const CACHE = "raian-garage-v6";
+const SHELL = ["./", "index.html", "styles.css?v=6", "app.js?v=6", "config.js?v=6",
   "manifest.webmanifest", "assets/logo.svg", "assets/icon-192.svg", "assets/icon-512.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -11,7 +11,7 @@ self.addEventListener("activate", e => {
 });
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin) return; // Supabase: sempre rede
+  if (e.request.method !== "GET" || url.origin !== location.origin) return; // Firebase: sempre rede
   e.respondWith(
     fetch(e.request).then(r => {
       const copy = r.clone();

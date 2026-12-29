@@ -62,5 +62,25 @@ ok("horário sáb/dom 07–18 almoço 12–13:30",
   st2.settings.close === "18:00" && st2.settings.lunchStart === "12:00" && st2.settings.lunchEnd === "13:30");
 ok("WhatsApp formatado", RG.fmtWhats(st2.settings.whatsapp) === "(84) 99477-4427");
 
+// validação da solicitação pública + vitrine anonimizada
+const st3 = RG.seedState(now); st3.bookings = []; st3.orders = [];
+const reqOk = { clientName: "Cliente Teste", whatsapp: "84911112222", vehicle: "Fiat Uno", plate: "TST1A23",
+                serviceId: "lav-basica", date: SAT, time: "08:00" };
+ok("booking público válido aceito", RG.validateBookingRequest(st3, reqOk, now).ok === true);
+ok("booking segunda (fechado) recusado", RG.validateBookingRequest(st3, { ...reqOk, date: MON }, now).ok === false);
+ok("booking almoço recusado", RG.validateBookingRequest(st3,
+  { ...reqOk, serviceId: "lav-premium", time: "11:00" }, now).ok === false);
+ok("booking WhatsApp curto recusado", RG.validateBookingRequest(st3, { ...reqOk, whatsapp: "123" }, now).ok === false);
+st3.bookings = [1, 2].map(i => ({ id: "c" + i, clientName: "Segredo " + i, whatsapp: "8490000000" + i,
+  vehicle: "Carro", plate: "SEC" + i, serviceId: "lav-basica", date: SAT, time: "08:00", status: "confirmada" }));
+ok("booking lotado recusado", RG.validateBookingRequest(st3, reqOk, now).ok === false);
+const pubDoc = RG.publicShopData(st3);
+const pubJson = JSON.stringify(pubDoc);
+ok("vitrine sem nome/telefone/placa de cliente",
+  !pubJson.includes("Segredo") && !pubJson.includes("8490000000") && !pubJson.includes("SEC1"));
+ok("vitrine com ocupação anonimizada e contato da loja",
+  pubDoc.bookings.length === 2 && pubDoc.settings.whatsapp === st3.settings.whatsapp &&
+  pubDoc.services.length === 5 && !("goals" in pubDoc.settings));
+
 console.log(`\n${pass} passaram, ${fail} falharam`);
 process.exit(fail ? 1 : 0);

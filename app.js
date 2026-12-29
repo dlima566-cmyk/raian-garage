@@ -1,7 +1,7 @@
 "use strict";
-/* Raian Garage — app standalone (GitHub Pages + Supabase).
+/* Raian Garage — app standalone (GitHub Pages + Firebase).
    Sem config no config.js => MODO DEMONSTRAÇÃO (localStorage, login demo).
-   Com Supabase => Auth + Postgres (RLS) + Storage. Ver README.md. */
+   Com Firebase => Auth + Firestore (fotos comprimidas na coleção photos). Ver README.md. */
 
 // ---------- lógica pura (testável em Node) ----------
 const RG = (() => {
@@ -134,7 +134,48 @@ const RG = (() => {
   };
   const fmtDate = isoStr => { const [y, m, d] = String(isoStr).split("-"); return `${d}/${m}/${y}`; };
 
-  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso };
+  // Documento público da vitrine (shop/public): serviços, horários, contato e
+  // ocupação anonimizada — NUNCA nome/telefone/placa de cliente.
+  function publicShopData(state) {
+    const s = state.settings;
+    const settings = { name: s.name, subtitle: s.subtitle, whatsapp: s.whatsapp, address: s.address,
+      cnpj: s.cnpj || "", openDays: s.openDays, open: s.open, close: s.close,
+      lunchStart: s.lunchStart, lunchEnd: s.lunchEnd, capacity: s.capacity,
+      slotMinutes: s.slotMinutes, minAdvanceMin: s.minAdvanceMin, windowDays: s.windowDays,
+      blocked: s.blocked || [], priceNotice: !!s.priceNotice };
+    return {
+      settings,
+      services: (state.services || []).map(x => ({ id: x.id, name: x.name, price: x.price, durationMin: x.durationMin, active: !!x.active })),
+      bookings: (state.bookings || []).filter(b => b.status === "confirmada")
+        .map(b => ({ date: b.date, time: b.time, serviceId: b.serviceId, status: "confirmada" })),
+      orders: (state.orders || []).filter(o => !["entregue", "cancelada"].includes(o.status))
+        .map(o => ({ date: o.date, time: o.time, items: o.items || [], status: o.status })),
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  // Validação da solicitação pública (mesmas regras da grade de disponibilidade).
+  function validateBookingRequest(state, req, now = new Date()) {
+    const name = String(req.clientName || "").trim();
+    const whats = String(req.whatsapp || "").replace(/\D/g, "");
+    const vehicle = String(req.vehicle || "").trim();
+    if (!name || name.length > 80) return { ok: false, error: "Informe seu nome." };
+    if (whats.length < 10 || whats.length > 13) return { ok: false, error: "Informe um WhatsApp válido com DDD." };
+    if (!vehicle || vehicle.length > 60) return { ok: false, error: "Informe o carro." };
+    if (String(req.plate || "").length > 10) return { ok: false, error: "Placa inválida." };
+    const svc = (state.services || []).find(x => x.id === req.serviceId && x.active);
+    if (!svc) return { ok: false, error: "Escolha um serviço." };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(req.date || "") || !/^\d{2}:\d{2}$/.test(req.time || ""))
+      return { ok: false, error: "Escolha dia e horário." };
+    const day = daySlots(state, req.date, req.serviceId, now);
+    if (day.closed) return { ok: false, error: day.reason || "Fechado neste dia." };
+    const slot = day.slots.find(x => x.time === req.time);
+    if (!slot || !slot.free)
+      return { ok: false, error: "Esse horário não está livre" + (slot && slot.reason ? " (" + slot.reason + ")" : "") + ". Escolha outro." };
+    return { ok: true };
+  }
+
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RG;
@@ -143,15 +184,20 @@ if (typeof module !== "undefined" && module.exports) module.exports = RG;
 if (typeof window !== "undefined" && typeof document !== "undefined") {
 const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso } = RG;
 const CFG = window.RAIAN_CONFIG || {};
-let SUPA_ON = false, sb = null; // ligado no init, só se config.js estiver preenchido
-function loadSupabaseLib() {
-  return new Promise((resolve, reject) => {
-    if (window.supabase) return resolve();
-    const sc = document.createElement("script");
-    sc.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js";
-    sc.onload = resolve; sc.onerror = reject;
-    document.head.appendChild(sc);
-  });
+let FB_ON = false, fb = null; // ligado no init, só se config.js estiver preenchido
+let publicError = false;      // vitrine não carregou do Firebase => plano B WhatsApp
+const fbConfigured = () => {
+  const c = CFG.firebaseConfig || {};
+  return !!(c.apiKey && c.projectId && !/COLE|SEU[-_]/i.test(c.apiKey + c.projectId));
+};
+async function loadFirebase() {
+  const V = "10.14.1", B = "https://www.gstatic.com/firebasejs/" + V + "/";
+  const [appM, authM, fsM] = await Promise.all([
+    import(B + "firebase-app.js"), import(B + "firebase-auth.js"),
+    import(B + "firebase-firestore.js")
+  ]);
+  const app = appM.initializeApp(CFG.firebaseConfig);
+  fb = { auth: authM.getAuth(app), db: fsM.getFirestore(app), authM, fsM };
 }
 const DEMO_KEY = "raian-garage-demo-v1";
 const DEMO_USERS = {
@@ -166,7 +212,7 @@ let user = null;           // {name, role: 'dono'|'socio', email?}
 let view = "public";       // public | login | app
 let tab = "inicio";
 let pub = { serviceId: null, date: null, time: null };
-let signedUrls = {};
+
 
 const $ = sel => document.querySelector(sel);
 const appEl = () => $("#app");
@@ -186,32 +232,52 @@ function demoLoad() {
   try { const raw = localStorage.getItem(DEMO_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
   const s = RG.seedState(); localStorage.setItem(DEMO_KEY, JSON.stringify(s)); return s;
 }
+const clean = o => JSON.parse(JSON.stringify(o)); // Firestore não aceita undefined
 async function save() {
-  if (!SUPA_ON) { localStorage.setItem(DEMO_KEY, JSON.stringify(state)); return; }
-  const { error } = await sb.from("app_state").upsert({ id: 1, data: state, updated_at: new Date().toISOString() });
-  if (error) toast("Erro ao salvar: " + error.message);
+  if (!FB_ON) { localStorage.setItem(DEMO_KEY, JSON.stringify(state)); return; }
+  try {
+    const { doc, setDoc } = fb.fsM;
+    await setDoc(doc(fb.db, "shop", "state"), { data: clean(state), updatedAt: new Date().toISOString() });
+    // vitrine pública sempre em dia (sem dados de clientes)
+    await setDoc(doc(fb.db, "shop", "public"), clean(RG.publicShopData(state)));
+  } catch (e) { toast("Erro ao salvar: " + (e.message || e)); }
 }
 async function loadInternal() {
-  if (!SUPA_ON) { state = demoLoad(); return; }
-  const { data, error } = await sb.from("app_state").select("data").eq("id", 1).single();
-  if (error) { toast("Erro ao carregar dados: " + error.message); state = RG.seedState(); return; }
-  state = data.data;
-  // solicitações do link público vivem em tabela própria (RLS)
-  const { data: reqs } = await sb.from("booking_requests").select("*").order("created_at", { ascending: false });
-  if (reqs) {
-    const known = new Set(state.bookings.map(b => b.remoteId).filter(Boolean));
-    for (const r of reqs) if (!known.has(r.id)) state.bookings.unshift({
-      id: uid(), remoteId: r.id, clientName: r.client_name, whatsapp: r.whatsapp, vehicle: r.vehicle,
-      plate: r.plate, serviceId: r.service_id, date: r.date, time: String(r.time).slice(0, 5),
-      status: r.status, source: "link", createdAt: r.created_at
+  if (!FB_ON) { state = demoLoad(); return; }
+  const { doc, getDoc, collection, getDocs, query, orderBy } = fb.fsM;
+  try {
+    const snap = await getDoc(doc(fb.db, "shop", "state"));
+    if (snap.exists() && snap.data().data) state = snap.data().data;
+    else { state = RG.seedState(); await save(); } // primeiro acesso: cria estrutura + vitrine
+  } catch (e) { toast("Erro ao carregar dados: " + (e.message || e)); state = RG.seedState(); return; }
+  // solicitações do link público vivem em coleção própria (regras do Firestore)
+  try {
+    const qs = await getDocs(query(collection(fb.db, "booking_requests"), orderBy("createdAt", "desc")));
+    const known = new Map(state.bookings.filter(b => b.remoteId).map(b => [b.remoteId, b]));
+    qs.forEach(d => {
+      const r = d.data();
+      if (known.has(d.id)) { known.get(d.id).status = r.status; return; }
+      state.bookings.unshift({
+        id: uid(), remoteId: d.id, clientName: r.clientName, whatsapp: r.whatsapp, vehicle: r.vehicle,
+        plate: r.plate || "", serviceId: r.serviceId, date: r.date, time: String(r.time).slice(0, 5),
+        status: r.status, source: "link", createdAt: r.createdAt
+      });
     });
-  }
+  } catch (e) { /* sem solicitações legíveis: segue com o estado */ }
 }
 async function loadPublic() {
-  if (!SUPA_ON) { state = demoLoad(); return; }
-  const { data, error } = await sb.rpc("get_public_shop");
-  if (error || !data) { state = { settings: RG.defaultSettings(), services: RG.seedServices(), bookings: [], orders: [] }; return; }
-  state = { settings: data.settings, services: data.services, bookings: data.bookings || [], orders: data.orders || [] };
+  publicError = false;
+  if (!FB_ON) { state = demoLoad(); return; }
+  try {
+    const snap = await fb.fsM.getDoc(fb.fsM.doc(fb.db, "shop", "public"));
+    if (!snap.exists()) throw new Error("vitrine ainda não publicada");
+    const data = snap.data();
+    state = { settings: Object.assign(RG.defaultSettings(), data.settings), services: data.services,
+              bookings: data.bookings || [], orders: data.orders || [] };
+  } catch (e) {
+    publicError = true; // plano B: vitrine com dados da loja + botão WhatsApp
+    state = { settings: RG.defaultSettings(), services: RG.seedServices(), bookings: [], orders: [] };
+  }
 }
 
 // ----- vitrine pública -----
@@ -230,7 +296,7 @@ function renderPublic() {
   const day = daySlots(state, pub.date, pub.serviceId);
   const dow = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
   appEl().innerHTML = `
-  ${SUPA_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho. Configure o Supabase (README) para uso real.</div>`}
+  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho. Configure o Firebase (README) para uso real.</div>`}
   <div class="wrap">
     <div class="hero">
       <img src="assets/logo.svg" alt="Raian Garage">
@@ -240,6 +306,11 @@ function renderPublic() {
       📍 ${esc(s.address)}${s.cnpj ? `<br>CNPJ ${esc(s.cnpj)}` : ""}</p>
       <p style="margin-top:12px"><a class="btn ghost small" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Vim pelo link da Raian Garage.")}">💬 WhatsApp ${esc(fmtWhats(s.whatsapp))}</a></p>
     </div>
+    ${publicError ? `<div class="card" style="border-color:var(--orange)">
+      <b>⚠️ Agendamento online instável no momento.</b>
+      <p class="small muted" style="margin:8px 0">Sem problema: agende direto pelo WhatsApp da loja.</p>
+      <a class="btn block" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Quero agendar um horário na Raian Garage.")}">💬 Agendar pelo WhatsApp</a>
+    </div>` : ""}
     <h2>1. Escolha o serviço</h2>
     ${s.priceNotice ? `<p class="small muted">Tabela de preços em atualização — confirme o valor final pelo WhatsApp.</p>` : ""}
     <div class="services">
@@ -277,21 +348,26 @@ async function submitBooking() {
   const name = $("#bk-name").value.trim(), whats = $("#bk-whats").value.replace(/\D/g, "");
   const vehicle = $("#bk-vehicle").value.trim(), plate = $("#bk-plate").value.trim().toUpperCase();
   if (!pub.serviceId || !pub.date || !pub.time) return toast("Escolha serviço, dia e horário.");
-  if (!name || whats.length < 10 || !vehicle) return toast("Preencha nome, WhatsApp e carro.");
-  const recheck = daySlots(state, pub.date, pub.serviceId).slots.find(x => x.time === pub.time);
-  if (!recheck || !recheck.free) { toast("Esse horário acabou de lotar. Escolha outro."); pub.time = null; return renderPublic(); }
-  if (SUPA_ON) {
-    const { error } = await sb.rpc("submit_booking", {
-      p_client_name: name, p_whatsapp: whats, p_vehicle: vehicle, p_plate: plate,
-      p_service_id: pub.serviceId, p_date: pub.date, p_time: pub.time
-    });
-    if (error) return toast("Não deu para enviar: " + error.message);
+  const req = { clientName: name, whatsapp: whats, vehicle, plate,
+                serviceId: pub.serviceId, date: pub.date, time: pub.time };
+  const v = RG.validateBookingRequest(state, req);
+  if (!v.ok) { toast(v.error); if (/horário|Fechado/.test(v.error)) { pub.time = null; renderPublic(); } return; }
+  const svc = svcById(pub.serviceId);
+  const waFallback = () => modal(`<h2>⚠️ Não deu para enviar online</h2>
+    <p style="margin:12px 0">A conexão falhou, mas seu horário não se perde: confirme direto no WhatsApp da loja.</p>
+    <a class="btn block" target="_blank" rel="noopener" href="${waLink(state.settings.whatsapp,
+      `Olá! Sou ${name}, quero agendar ${svc.name} para ${fmtDate(pub.date)} às ${pub.time} (${vehicle}${plate ? ", placa " + plate : ""}).`)}">💬 Agendar pelo WhatsApp</a>
+    <p style="margin-top:10px"><button class="btn ghost block" data-action="modal-close">Fechar</button></p>`);
+  if (FB_ON) {
+    try {
+      await fb.fsM.addDoc(fb.fsM.collection(fb.db, "booking_requests"),
+        Object.assign({}, req, { status: "pendente", createdAt: new Date().toISOString() }));
+    } catch (e) { return waFallback(); }
   } else {
-    state.bookings.unshift({ id: uid(), clientName: name, whatsapp: whats, vehicle, plate,
-      serviceId: pub.serviceId, date: pub.date, time: pub.time, status: "pendente", source: "link", createdAt: new Date().toISOString() });
+    state.bookings.unshift(Object.assign({ id: uid(), status: "pendente", source: "link",
+      createdAt: new Date().toISOString() }, req));
     await save();
   }
-  const svc = svcById(pub.serviceId);
   modal(`<h2>✅ Solicitação enviada!</h2>
     <p style="margin:12px 0">${esc(svc.name)} — ${fmtDate(pub.date)} às ${pub.time}.<br>
     A Raian Garage confirma pelo seu WhatsApp em breve.</p>
@@ -304,12 +380,12 @@ async function submitBooking() {
 // ----- login -----
 function renderLogin() {
   appEl().innerHTML = `
-  ${SUPA_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — usuários demo: raian / ruan, senha demo123</div>`}
+  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — usuários demo: raian / ruan, senha demo123</div>`}
   <div class="wrap" style="max-width:440px">
     <div class="hero"><img src="assets/logo.svg" alt="Raian Garage"><h1>Área da loja</h1></div>
     <div class="card">
-      <label>${SUPA_ON ? "E-mail" : "Usuário"}</label>
-      <input id="li-user" autocomplete="username" placeholder="${SUPA_ON ? "raian@exemplo.com" : "raian ou ruan"}">
+      <label>${FB_ON ? "E-mail" : "Usuário"}</label>
+      <input id="li-user" autocomplete="username" placeholder="${FB_ON ? "raian@exemplo.com" : "raian ou ruan"}">
       <label>Senha</label>
       <div class="pass-wrap">
         <input id="li-pass" type="password" autocomplete="current-password">
@@ -322,30 +398,37 @@ function renderLogin() {
 }
 async function doLogin() {
   const u = $("#li-user").value.trim().toLowerCase(), p = $("#li-pass").value;
-  if (!SUPA_ON) {
+  if (!FB_ON) {
     const found = DEMO_USERS[u];
     if (!found || found.pass !== p) return toast("Usuário ou senha incorretos.");
     user = { name: found.name, role: found.role };
     sessionStorage.setItem("rg-demo-user", u);
   } else {
-    const { data, error } = await sb.auth.signInWithPassword({ email: u, password: p });
-    if (error) {
-      const code = error.code || error.status || "";
+    let cred;
+    try { cred = await fb.authM.signInWithEmailAndPassword(fb.auth, u, p); }
+    catch (error) {
+      const code = error.code || "";
       const detail = code ? ` (${code})` : "";
-      const credentialError = code === "invalid_credentials" || /invalid login credentials/i.test(error.message || "");
+      const credentialError = /auth\/(invalid-credential|wrong-password|user-not-found|invalid-email)/.test(code);
       return toast(credentialError
         ? "E-mail ou senha incorretos." + detail
         : "Não foi possível entrar: " + (error.message || "erro desconhecido") + detail);
     }
-    const { data: prof } = await sb.from("profiles").select("*").eq("id", data.user.id).single();
-    if (!prof) { await sb.auth.signOut(); return toast("Usuário sem perfil. Peça ao dono para cadastrar."); }
+    const prof = await loadProfile(cred.user);
+    if (!prof) { await fb.authM.signOut(fb.auth); return toast("Usuário sem perfil. Peça ao dono para cadastrar."); }
     user = { name: prof.name, role: prof.role, email: u };
   }
   await loadInternal(); view = "app"; tab = "inicio"; renderApp();
   toast("Bem-vindo, " + user.name + "!");
 }
+async function loadProfile(fbUser) {
+  try {
+    const snap = await fb.fsM.getDoc(fb.fsM.doc(fb.db, "profiles", fbUser.uid));
+    return snap.exists() ? snap.data() : null;
+  } catch (e) { return null; }
+}
 async function doLogout() {
-  if (SUPA_ON) await sb.auth.signOut(); else sessionStorage.removeItem("rg-demo-user");
+  if (FB_ON) await fb.authM.signOut(fb.auth); else sessionStorage.removeItem("rg-demo-user");
   user = null; view = "public"; await loadPublic(); renderPublic();
 }
 
@@ -359,7 +442,7 @@ const TABS = [
 function renderApp() {
   const pending = state.bookings.filter(b => b.status === "pendente").length;
   appEl().innerHTML = `
-  ${SUPA_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho</div>`}
+  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho</div>`}
   <header class="topbar">
     <img src="assets/logo.svg" alt="">
     <div class="grow"><b>Raian Garage</b><br><span class="small muted">${esc(user.name)} · ${user.role === "dono" ? "Dono" : "Funcionário/Sócio"}</span></div>
@@ -555,9 +638,9 @@ const VIEWS = {
     <h2>Equipe e acessos</h2><div class="card">
       <p><b>Raian</b> — Dono (tudo, inclusive configurações e exclusões)</p>
       <p style="margin-top:6px"><b>Ruan</b> — Funcionário/Sócio (vê financeiro, relatórios, metas e comissões)</p>
-      <p class="small muted" style="margin-top:10px">${SUPA_ON
-        ? "Usuários e senhas são gerenciados no Supabase (Authentication → Users) e o papel em Table Editor → profiles. Ver README."
-        : "No modo demonstração: raian/ruan, senha demo123. No Supabase, cada um terá e-mail e senha próprios (README)."}</p></div>
+      <p class="small muted" style="margin-top:10px">${FB_ON
+        ? "Usuários e senhas são gerenciados no Firebase (Authentication → Users) e o papel na coleção profiles do Firestore. Ver README."
+        : "No modo demonstração: raian/ruan, senha demo123. No Firebase, cada um terá e-mail e senha próprios (README)."}</p></div>
     <h2>Dados de exemplo</h2><div class="card">
       <p class="small muted">Remove clientes, solicitações, ordens e lançamentos marcados como exemplo, sem apagar serviços, horários nem a estrutura.</p>
       <p style="margin-top:12px"><button class="btn danger block" data-action="clear-examples">Limpar dados de exemplo</button></p></div>`;
@@ -622,12 +705,20 @@ function newOrderModal() {
       <button class="btn ghost grow" data-action="modal-close">Voltar</button>
       <button class="btn grow" data-action="create-order">Criar ordem</button></div>`);
 }
+const photoCache = {};
 async function photoUrl(p) {
-  if (!p.path) return p.url || "";
-  if (signedUrls[p.path]) return signedUrls[p.path];
-  const { data } = await sb.storage.from("checklist-photos").createSignedUrl(p.path, 3600);
-  signedUrls[p.path] = data ? data.signedUrl : "";
-  return signedUrls[p.path];
+  if (typeof p === "string") p = { id: p };
+  if (p.url) return p.url; // demo / legado
+  if (p.id && FB_ON) {
+    if (photoCache[p.id]) return photoCache[p.id];
+    try {
+      const snap = await fb.fsM.getDoc(fb.fsM.doc(fb.db, "photos", p.id));
+      const u = snap.exists() ? (snap.data().dataUrl || "") : "";
+      if (u) photoCache[p.id] = u;
+      return u;
+    } catch (e) { return ""; }
+  }
+  return "";
 }
 async function openOrder(id) {
   const o = state.orders.find(x => x.id === id); if (!o) return;
@@ -666,13 +757,19 @@ async function openOrder(id) {
 async function handlePhoto(order, file) {
   if (!file) return;
   toast("Salvando foto…");
-  if (SUPA_ON) {
-    const path = order.id + "/" + Date.now() + ".jpg";
-    const { error } = await sb.storage.from("checklist-photos").upload(path, file, { contentType: file.type || "image/jpeg" });
-    if (error) return toast("Erro no upload: " + error.message);
-    order.checklist.photos.push({ path, at: new Date().toISOString() });
+  const dataUrl = await compressImage(file);
+  if (!dataUrl) return toast("Não consegui ler essa foto. Tente de novo.");
+  if (FB_ON) {
+    // Foto comprimida no Firestore (coleção photos): sem Storage/plano pago.
+    // A ordem guarda só o id; a imagem é carregada ao abrir o checklist.
+    try {
+      const id = uid() + Date.now().toString(36);
+      await fb.fsM.setDoc(fb.fsM.doc(fb.db, "photos", id),
+        { dataUrl, orderId: order.id, createdAt: new Date().toISOString() });
+      photoCache[id] = dataUrl;
+      order.checklist.photos.push({ id, at: new Date().toISOString() });
+    } catch (e) { return toast("Erro ao salvar foto: " + (e.message || e)); }
   } else {
-    const dataUrl = await compressImage(file);
     order.checklist.photos.push({ url: dataUrl, at: new Date().toISOString() });
   }
   await save(); toast("Foto salva no checklist ✅"); openOrder(order.id);
@@ -681,19 +778,27 @@ function compressImage(file) {
   return new Promise(resolve => {
     const img = new Image();
     img.onload = () => {
-      const scale = Math.min(1, 900 / Math.max(img.width, img.height));
-      const c = document.createElement("canvas");
-      c.width = img.width * scale; c.height = img.height * scale;
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL("image/jpeg", 0.72));
+      let maxSide = 1280, quality = 0.7, out = "";
+      for (let i = 0; i < 6; i++) {
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        out = c.toDataURL("image/jpeg", quality);
+        if (out.length < 700 * 1024) break; // alvo <700KB (limite doc Firestore: 1MB)
+        maxSide = Math.round(maxSide * 0.8); quality = Math.max(0.45, quality - 0.08);
+      }
+      resolve(out);
     };
     img.onerror = () => resolve("");
     img.src = URL.createObjectURL(file);
   });
 }
-function printOrder(id) {
+async function printOrder(id) {
   const o = state.orders.find(x => x.id === id); if (!o) return;
   const s = state.settings;
+  const printPhotos = [];
+  for (const p of ((o.checklist || {}).photos || [])) { const u = await photoUrl(p); if (u) printPhotos.push(u); }
   let el = document.querySelector(".print-area");
   if (!el) { el = document.createElement("div"); el.className = "print-area"; document.body.appendChild(el); }
   el.innerHTML = `
@@ -707,6 +812,7 @@ function printOrder(id) {
     ${o.discount ? `<tr><td>Desconto</td><td class="num">− ${money(o.discount)}</td></tr>` : ""}
     <tr><td><b>Total</b></td><td class="num"><b>${money(orderTotal(state, o))}</b></td></tr></table>
     ${o.checklist && o.checklist.notes ? `<p style="margin-top:14px"><b>Observações do checklist:</b> ${esc(o.checklist.notes)}</p>` : ""}
+    ${printPhotos.length ? `<h2 style="margin:20px 0 8px">Fotos do checklist</h2><div class="photos">${printPhotos.map(u => `<img src="${u}" alt="Foto do checklist">`).join("")}</div>` : ""}
     <p style="margin-top:28px">Assinatura: ___________________________________</p>`;
   window.print();
 }
@@ -714,8 +820,10 @@ function printOrder(id) {
 // ----- ações -----
 async function setBookingStatus(b, status) {
   b.status = status;
-  if (SUPA_ON && b.remoteId)
-    await sb.from("booking_requests").update({ status }).eq("id", b.remoteId);
+  if (FB_ON && b.remoteId) {
+    try { await fb.fsM.updateDoc(fb.fsM.doc(fb.db, "booking_requests", b.remoteId), { status }); }
+    catch (e) { /* estado interno já atualizado */ }
+  }
   await save();
 }
 document.addEventListener("click", async e => {
@@ -897,18 +1005,18 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal()
 
 // ----- início -----
 (async function init() {
-  if (CFG.supabaseUrl && CFG.supabaseAnonKey) {
-    try {
-      await loadSupabaseLib();
-      sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
-      SUPA_ON = true;
-    } catch (e) { /* sem rede/CDN: cai para demonstração com aviso */ }
+  if (fbConfigured()) {
+    try { await loadFirebase(); FB_ON = true; }
+    catch (e) { /* sem rede/CDN: cai para demonstração com aviso */ }
   }
-  if (SUPA_ON) {
-    const { data } = await sb.auth.getSession();
-    if (data.session) {
-      const { data: prof } = await sb.from("profiles").select("*").eq("id", data.session.user.id).single();
-      if (prof) { user = { name: prof.name, role: prof.role, email: data.session.user.email }; await loadInternal(); view = "app"; return renderApp(); }
+  if (FB_ON) {
+    const fbUser = await new Promise(resolve => {
+      const off = fb.authM.onAuthStateChanged(fb.auth, u => { off(); resolve(u); });
+    });
+    if (fbUser) {
+      const prof = await loadProfile(fbUser);
+      if (prof) { user = { name: prof.name, role: prof.role, email: fbUser.email };
+        await loadInternal(); view = "app"; return renderApp(); }
     }
   } else {
     const u = sessionStorage.getItem("rg-demo-user");
