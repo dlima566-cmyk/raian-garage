@@ -1,0 +1,93 @@
+const { JSDOM, requestInterceptor } = require("jsdom");
+// Força MODO DEMONSTRAÇÃO no teste, mesmo com config.js real preenchido
+const demoConfig = requestInterceptor(async (request) => {
+  if (request.url.endsWith("/config.js")) {
+    return new Response('window.RAIAN_CONFIG = { supabaseUrl: "", supabaseAnonKey: "" };', {
+      headers: { "Content-Type": "text/javascript" }
+    });
+  }
+});
+let pass = 0, fail = 0;
+const ok = (n, c) => { c ? pass++ : fail++; console.log((c ? "✓ " : "✗ FALHOU ") + n); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const dom = await JSDOM.fromURL("http://127.0.0.1:8791/", {
+    resources: { interceptors: [demoConfig] }, runScripts: "dangerously", pretendToBeVisual: true
+  });
+  const w = dom.window, d = w.document;
+  w.confirm = () => true; w.print = () => { w.__printed = true; };
+  await sleep(1200);
+  const txt = () => d.body.textContent;
+  const click = async (sel) => { const el = d.querySelector(sel); if (!el) throw new Error("não achou " + sel); el.click(); await sleep(250); };
+
+  ok("vitrine abre com logo/serviços/horário", txt().includes("Lavagem básica") && txt().includes("Sábado e domingo"));
+  ok("banner de demonstração visível", txt().includes("MODO DEMONSTRAÇÃO"));
+  ok("aviso tabela em atualização", txt().includes("Tabela de preços em atualização"));
+  ok("sem CNPJ na vitrine", !txt().includes("CNPJ"));
+
+  // solicitar agendamento: primeiro horário livre
+  const freeSlot = d.querySelector(".slot:not([disabled])");
+  ok("há horário livre na vitrine", !!freeSlot);
+  freeSlot.click(); await sleep(200);
+  d.querySelector("#bk-name").value = "Teste Fluxo";
+  d.querySelector("#bk-whats").value = "84911112222";
+  d.querySelector("#bk-vehicle").value = "Fiat Uno";
+  d.querySelector("#bk-plate").value = "TST1A23";
+  await click('[data-action="pub-submit"]');
+  ok("solicitação enviada (modal)", txt().includes("Solicitação enviada"));
+  await click('[data-action="modal-close"]');
+
+  // login errado
+  await click('[data-action="go-login"]');
+  d.querySelector("#li-user").value = "ruan"; d.querySelector("#li-pass").value = "errada";
+  await click('[data-action="do-login"]');
+  ok("login errado recusado", txt().includes("incorretos"));
+  // login certo Ruan
+  d.querySelector("#li-pass").value = "demo123";
+  await click('[data-action="do-login"]');
+  ok("Ruan entrou como sócio", txt().includes("Ruan") && txt().includes("Funcionário/Sócio"));
+  ok("solicitação do cliente chegou pendente", txt().includes("Teste Fluxo"));
+
+  // recusar -> Voltar mantém
+  const rejBtn = [...d.querySelectorAll('[data-action="reject-booking"]')]
+    .find(b => b.closest('.card').textContent.includes('Teste Fluxo'));
+  rejBtn.click(); await sleep(250);
+  ok("confirmação de recusa abre com dados", txt().includes("Recusar este agendamento?"));
+  await click('[data-action="modal-close"]'); // Voltar
+  ok("Voltar mantém pendente", txt().includes("Teste Fluxo"));
+  // recusar -> Sim recusa
+  const rej2 = [...d.querySelectorAll('[data-action="reject-booking"]')]
+    .find(b => b.closest('.card').textContent.includes('Teste Fluxo'));
+  rej2.click(); await sleep(250);
+  await click('[data-action="reject-confirm"]');
+  ok("Sim, recusar remove dos pendentes", !d.querySelector("main").textContent.includes("Teste Fluxo"));
+
+  // Ruan vê financeiro, sem Config
+  await click('[data-action="tab"][data-id="financeiro"]');
+  ok("Ruan vê financeiro/comissões", txt().includes("Financeiro") && txt().includes("Comissões do mês"));
+  ok("Ruan sem aba Config", !d.querySelector('[data-action="tab"][data-id="config"]'));
+
+  // checklist câmera-only + PDF
+  await click('[data-action="tab"][data-id="patio"]');
+  await click('[data-action="open-order"]');
+  const file = d.querySelector("#ck-photo");
+  ok("checklist só câmera (capture=environment)", !!file && file.getAttribute("capture") === "environment");
+  ok("sem opção de galeria", !txt().toLowerCase().includes("galeria"));
+  await click('[data-action="print-order"]');
+  const pa = d.querySelector(".print-area");
+  ok("PDF/impressão com logo e loja", !!pa && pa.innerHTML.includes("assets/logo.svg") && pa.textContent.includes("Raian Garage") && w.__printed);
+
+  // logout + Raian vê Config
+  await click('[data-action="modal-close"]');
+  await click('[data-action="logout"]');
+  await click('[data-action="go-login"]');
+  d.querySelector("#li-user").value = "raian"; d.querySelector("#li-pass").value = "demo123";
+  await click('[data-action="do-login"]');
+  ok("Raian dono com aba Config", !!d.querySelector('[data-action="tab"][data-id="config"]'));
+  await click('[data-action="tab"][data-id="config"]');
+  ok("config com horários/vagas e limpar exemplos", txt().includes("Horários e vagas") && txt().includes("Limpar dados de exemplo"));
+
+  console.log(`\n${pass} passaram, ${fail} falharam`);
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error("ERRO:", e.message); process.exit(1); });

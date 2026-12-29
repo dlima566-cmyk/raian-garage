@@ -1,0 +1,898 @@
+"use strict";
+/* Raian Garage — app standalone (GitHub Pages + Supabase).
+   Sem config no config.js => MODO DEMONSTRAÇÃO (localStorage, login demo).
+   Com Supabase => Auth + Postgres (RLS) + Storage. Ver README.md. */
+
+// ---------- lógica pura (testável em Node) ----------
+const RG = (() => {
+  const toMin = t => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
+  const toHHMM = min => String(Math.floor(min / 60)).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0");
+  const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  const money = v => (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function defaultSettings() {
+    return {
+      name: "Raian Garage", subtitle: "Estética Automotiva",
+      whatsapp: "84994774427", address: "Rua das Pereiras, Manimbu",
+      cnpj: "", email: "",
+      openDays: [0, 6], open: "07:00", close: "18:00",
+      lunchStart: "12:00", lunchEnd: "13:30",
+      capacity: 2, slotMinutes: 30, minAdvanceMin: 60, windowDays: 30,
+      blocked: [], generalCommission: 10,
+      goals: { daily: 400, monthly: 6000 }, priceNotice: true
+    };
+  }
+  function seedServices() {
+    return [
+      { id: "lav-basica", name: "Lavagem básica", price: 50, durationMin: 60, active: true, commission: null },
+      { id: "lav-premium", name: "Lavagem premium", price: 90, durationMin: 120, active: true, commission: null },
+      { id: "cera", name: "Cera na pintura", price: 120, durationMin: 120, active: true, commission: null },
+      { id: "plasticos", name: "Proteção dos plásticos", price: 80, durationMin: 60, active: true, commission: null },
+      { id: "interna", name: "Limpeza interna completa", price: 180, durationMin: 180, active: true, commission: null }
+    ];
+  }
+  function nextOpenDay(settings, from) {
+    const d = new Date(from); d.setHours(0, 0, 0, 0);
+    for (let i = 0; i < 14; i++) { if (settings.openDays.includes(d.getDay())) return d; d.setDate(d.getDate() + 1); }
+    return d;
+  }
+  const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+  function seedState(now = new Date()) {
+    const s = defaultSettings();
+    const sat = iso(nextOpenDay(s, now));
+    const mk = (o) => Object.assign({ id: uid(), example: true, createdAt: now.toISOString() }, o);
+    return {
+      settings: s, services: seedServices(),
+      clients: [
+        mk({ name: "Cliente Exemplo", whatsapp: "84999990000", vehicles: [{ id: uid(), model: "VW Polo", plate: "ABC1D23" }] }),
+        mk({ name: "Maria Exemplo", whatsapp: "84988880000", vehicles: [{ id: uid(), model: "Hyundai Creta", plate: "XYZ9K87" }] })
+      ],
+      bookings: [
+        mk({ clientName: "Cliente Exemplo", whatsapp: "84999990000", vehicle: "VW Polo", plate: "ABC1D23", serviceId: "lav-premium", date: sat, time: "08:00", status: "pendente", source: "link" }),
+        mk({ clientName: "Maria Exemplo", whatsapp: "84988880000", vehicle: "Hyundai Creta", plate: "XYZ9K87", serviceId: "lav-basica", date: sat, time: "09:00", status: "pendente", source: "link" })
+      ],
+      orders: [
+        mk({ clientName: "Cliente Exemplo", whatsapp: "84999990000", vehicle: "VW Polo", plate: "ABC1D23", items: ["lav-basica"], date: sat, time: "07:30", status: "lavando", discount: 0, employee: "Ruan", checklist: { items: {}, notes: "", photos: [] } })
+      ],
+      finance: [], followupsDone: []
+    };
+  }
+
+  // Ocupação: reservas confirmadas + OS não entregues/canceladas.
+  function occupancy(state, date) {
+    const dur = id => (state.services.find(s => s.id === id) || {}).durationMin || 60;
+    const out = [];
+    for (const b of state.bookings || []) if (b.date === date && b.status === "confirmada")
+      out.push({ start: toMin(b.time), end: toMin(b.time) + dur(b.serviceId) });
+    for (const o of state.orders || []) if (o.date === date && !["entregue", "cancelada"].includes(o.status)) {
+      const d = (o.items || []).reduce((a, id) => a + dur(id), 0) || 60;
+      out.push({ start: toMin(o.time), end: toMin(o.time) + d });
+    }
+    return out;
+  }
+
+  // Grade de horários de um dia para um serviço. Retorna {closed, reason, slots:[{time,free,remaining,reason}]}
+  function daySlots(state, dateStr, serviceId, now = new Date()) {
+    const s = state.settings;
+    const svc = state.services.find(x => x.id === serviceId) || { durationMin: 60 };
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const day = new Date(y, m - 1, d);
+    const blocked = (s.blocked || []).find(b => b.date === dateStr);
+    if (blocked) return { closed: true, reason: "Fechado neste dia" + (blocked.reason ? ": " + blocked.reason : ""), slots: [] };
+    if (!s.openDays.includes(day.getDay())) return { closed: true, reason: "Fechado neste dia — atendemos sábado e domingo.", slots: [] };
+    const occ = occupancy(state, dateStr);
+    const slots = [];
+    for (let t = toMin(s.open); t < toMin(s.close); t += s.slotMinutes) {
+      const end = t + svc.durationMin;
+      let reason = null;
+      const slotDate = new Date(y, m - 1, d, Math.floor(t / 60), t % 60);
+      if (slotDate <= now) reason = "passado";
+      else if (slotDate - now < s.minAdvanceMin * 60000) reason = "antecedência mínima";
+      else if (end > toMin(s.close)) reason = "não cabe";
+      else if (s.lunchStart && t < toMin(s.lunchEnd) && end > toMin(s.lunchStart)) reason = "almoço";
+      let maxOverlap = 0;
+      for (let p = t; p < end; p += 15) {
+        const c = occ.filter(o => o.start <= p && p < o.end).length;
+        if (c > maxOverlap) maxOverlap = c;
+      }
+      const remaining = Math.max(0, s.capacity - maxOverlap);
+      if (!reason && remaining <= 0) reason = "lotado";
+      slots.push({ time: toHHMM(t), end: toHHMM(end), free: !reason, remaining, reason });
+    }
+    return { closed: false, slots };
+  }
+
+  function orderTotal(state, order) {
+    const sum = (order.items || []).reduce((a, id) => {
+      const svc = state.services.find(s => s.id === id); return a + (svc ? Number(svc.price) : 0);
+    }, 0);
+    return Math.max(0, sum - (Number(order.discount) || 0));
+  }
+  // Comissão por serviço, com percentual geral de reserva.
+  function orderCommission(state, order) {
+    const totalItems = (order.items || []).reduce((a, id) => {
+      const svc = state.services.find(s => s.id === id); return a + (svc ? Number(svc.price) : 0);
+    }, 0);
+    const factor = totalItems > 0 ? orderTotal(state, order) / totalItems : 0;
+    return (order.items || []).reduce((a, id) => {
+      const svc = state.services.find(s => s.id === id); if (!svc) return a;
+      const pct = (svc.commission === null || svc.commission === undefined || svc.commission === "")
+        ? state.settings.generalCommission : Number(svc.commission);
+      return a + Number(svc.price) * factor * pct / 100;
+    }, 0);
+  }
+  const waLink = (number, text) => {
+    const n = String(number || "").replace(/\D/g, "");
+    const full = n.startsWith("55") ? n : "55" + n;
+    return "https://wa.me/" + full + (text ? "?text=" + encodeURIComponent(text) : "");
+  };
+  const fmtWhats = n => {
+    const d = String(n || "").replace(/\D/g, "").replace(/^55/, "");
+    return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d;
+  };
+  const fmtDate = isoStr => { const [y, m, d] = String(isoStr).split("-"); return `${d}/${m}/${y}`; };
+
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso };
+})();
+
+if (typeof module !== "undefined" && module.exports) module.exports = RG;
+
+// ---------- app (navegador) ----------
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso } = RG;
+const CFG = window.RAIAN_CONFIG || {};
+let SUPA_ON = false, sb = null; // ligado no init, só se config.js estiver preenchido
+function loadSupabaseLib() {
+  return new Promise((resolve, reject) => {
+    if (window.supabase) return resolve();
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js";
+    sc.onload = resolve; sc.onerror = reject;
+    document.head.appendChild(sc);
+  });
+}
+const DEMO_KEY = "raian-garage-demo-v1";
+const DEMO_USERS = {
+  raian: { pass: "demo123", name: "Raian", role: "dono" },
+  ruan: { pass: "demo123", name: "Ruan", role: "socio" }
+};
+const STATUS = { aguardando: "Aguardando", lavando: "Lavando", finalizando: "Finalizando", pronto: "Pronto", entregue: "Entregue", cancelada: "Cancelada" };
+const CHECK_ITEMS = ["Lataria e pintura", "Vidros", "Rodas e pneus", "Interior", "Painel e multimídia", "Faróis e lanternas", "Pertences no veículo"];
+
+let state = null;          // estado completo (interno) ou público (vitrine)
+let user = null;           // {name, role: 'dono'|'socio', email?}
+let view = "public";       // public | login | app
+let tab = "inicio";
+let pub = { serviceId: null, date: null, time: null };
+let signedUrls = {};
+
+const $ = sel => document.querySelector(sel);
+const appEl = () => $("#app");
+function toast(msg) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg;
+  $("#toast-root").appendChild(t); setTimeout(() => t.remove(), 4200);
+}
+function modal(html) {
+  $("#modal-root").innerHTML = `<div class="modal-back" data-action="modal-back"><div class="modal" role="dialog">${html}</div></div>`;
+}
+function closeModal() { $("#modal-root").innerHTML = ""; }
+const svcById = id => state.services.find(s => s.id === id);
+const isOwner = () => user && user.role === "dono";
+
+// ----- persistência -----
+function demoLoad() {
+  try { const raw = localStorage.getItem(DEMO_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+  const s = RG.seedState(); localStorage.setItem(DEMO_KEY, JSON.stringify(s)); return s;
+}
+async function save() {
+  if (!SUPA_ON) { localStorage.setItem(DEMO_KEY, JSON.stringify(state)); return; }
+  const { error } = await sb.from("app_state").upsert({ id: 1, data: state, updated_at: new Date().toISOString() });
+  if (error) toast("Erro ao salvar: " + error.message);
+}
+async function loadInternal() {
+  if (!SUPA_ON) { state = demoLoad(); return; }
+  const { data, error } = await sb.from("app_state").select("data").eq("id", 1).single();
+  if (error) { toast("Erro ao carregar dados: " + error.message); state = RG.seedState(); return; }
+  state = data.data;
+  // solicitações do link público vivem em tabela própria (RLS)
+  const { data: reqs } = await sb.from("booking_requests").select("*").order("created_at", { ascending: false });
+  if (reqs) {
+    const known = new Set(state.bookings.map(b => b.remoteId).filter(Boolean));
+    for (const r of reqs) if (!known.has(r.id)) state.bookings.unshift({
+      id: uid(), remoteId: r.id, clientName: r.client_name, whatsapp: r.whatsapp, vehicle: r.vehicle,
+      plate: r.plate, serviceId: r.service_id, date: r.date, time: String(r.time).slice(0, 5),
+      status: r.status, source: "link", createdAt: r.created_at
+    });
+  }
+}
+async function loadPublic() {
+  if (!SUPA_ON) { state = demoLoad(); return; }
+  const { data, error } = await sb.rpc("get_public_shop");
+  if (error || !data) { state = { settings: RG.defaultSettings(), services: RG.seedServices(), bookings: [], orders: [] }; return; }
+  state = { settings: data.settings, services: data.services, bookings: data.bookings || [], orders: data.orders || [] };
+}
+
+// ----- vitrine pública -----
+function publicDays() {
+  const out = [], today = new Date(); today.setHours(0, 0, 0, 0);
+  for (let i = 0; i <= state.settings.windowDays; i++) {
+    const d = new Date(today); d.setDate(d.getDate() + i); out.push(d);
+  }
+  return out;
+}
+function renderPublic() {
+  const s = state.settings;
+  if (!pub.serviceId) pub.serviceId = (state.services.find(x => x.active) || {}).id;
+  const days = publicDays();
+  if (!pub.date) { const first = days.find(d => s.openDays.includes(d.getDay())); pub.date = iso(first || days[0]); }
+  const day = daySlots(state, pub.date, pub.serviceId);
+  const dow = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+  appEl().innerHTML = `
+  ${SUPA_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho. Configure o Supabase (README) para uso real.</div>`}
+  <div class="wrap">
+    <div class="hero">
+      <img src="assets/logo.svg" alt="Raian Garage">
+      <h1>${esc(s.name)}</h1>
+      <p class="muted">${esc(s.subtitle)}</p>
+      <p class="small" style="margin-top:8px">🕖 Sábado e domingo, ${esc(s.open)} às ${esc(s.close)} (almoço ${esc(s.lunchStart)}–${esc(s.lunchEnd)})<br>
+      📍 ${esc(s.address)}${s.cnpj ? `<br>CNPJ ${esc(s.cnpj)}` : ""}</p>
+      <p style="margin-top:12px"><a class="btn ghost small" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Vim pelo link da Raian Garage.")}">💬 WhatsApp ${esc(fmtWhats(s.whatsapp))}</a></p>
+    </div>
+    <h2>1. Escolha o serviço</h2>
+    ${s.priceNotice ? `<p class="small muted">Tabela de preços em atualização — confirme o valor final pelo WhatsApp.</p>` : ""}
+    <div class="services">
+      ${state.services.filter(x => x.active).map(x => `
+        <button class="service-card ${pub.serviceId === x.id ? "selected" : ""}" data-action="pub-service" data-id="${x.id}">
+          <span><b>${esc(x.name)}</b><br><span class="muted small">⏱ ${x.durationMin >= 60 ? (x.durationMin / 60) + "h" : x.durationMin + "min"}</span></span>
+          <span class="price">${money(x.price)}</span>
+        </button>`).join("")}
+    </div>
+    <h2>2. Escolha o dia</h2>
+    <div class="days">
+      ${days.map(d => { const di = iso(d); const closed = !s.openDays.includes(d.getDay()) || (s.blocked || []).some(b => b.date === di);
+        return `<button class="day ${pub.date === di ? "selected" : ""} ${closed ? "closed" : ""}" data-action="pub-day" data-id="${di}">
+          <span class="small">${dow[d.getDay()]}</span><b>${String(d.getDate()).padStart(2, "0")}</b><span class="small">${String(d.getMonth() + 1).padStart(2, "0")}</span></button>`; }).join("")}
+    </div>
+    <h2>3. Horário de entrada</h2>
+    ${day.closed ? `<div class="card empty">${esc(day.reason)}</div>` : `
+    <div class="slots">
+      ${day.slots.map(sl => `<button class="slot ${pub.time === sl.time ? "selected" : ""}" ${sl.free ? "" : "disabled"}
+        data-action="pub-time" data-id="${sl.time}">${sl.time}<small>${sl.free ? (sl.remaining === 1 ? "1 vaga" : sl.remaining + " vagas") : esc(sl.reason)}</small></button>`).join("")}
+    </div>`}
+    <h2>4. Seus dados</h2>
+    <div class="card">
+      <label>Nome</label><input id="bk-name" autocomplete="name" placeholder="Seu nome">
+      <label>WhatsApp</label><input id="bk-whats" inputmode="tel" autocomplete="tel" placeholder="(84) 99999-9999">
+      <label>Carro</label><input id="bk-vehicle" placeholder="Ex.: VW Polo">
+      <label>Placa</label><input id="bk-plate" placeholder="ABC1D23" style="text-transform:uppercase">
+      <p style="margin-top:16px"><button class="btn block" data-action="pub-submit">Solicitar agendamento</button></p>
+      <p class="small muted" style="margin-top:10px">A solicitação cai para a loja confirmar. Você recebe a confirmação pelo WhatsApp.</p>
+    </div>
+    <p class="empty"><button class="btn ghost small" data-action="go-login">Área da loja (Raian / Ruan)</button></p>
+  </div>`;
+}
+async function submitBooking() {
+  const name = $("#bk-name").value.trim(), whats = $("#bk-whats").value.replace(/\D/g, "");
+  const vehicle = $("#bk-vehicle").value.trim(), plate = $("#bk-plate").value.trim().toUpperCase();
+  if (!pub.serviceId || !pub.date || !pub.time) return toast("Escolha serviço, dia e horário.");
+  if (!name || whats.length < 10 || !vehicle) return toast("Preencha nome, WhatsApp e carro.");
+  const recheck = daySlots(state, pub.date, pub.serviceId).slots.find(x => x.time === pub.time);
+  if (!recheck || !recheck.free) { toast("Esse horário acabou de lotar. Escolha outro."); pub.time = null; return renderPublic(); }
+  if (SUPA_ON) {
+    const { error } = await sb.rpc("submit_booking", {
+      p_client_name: name, p_whatsapp: whats, p_vehicle: vehicle, p_plate: plate,
+      p_service_id: pub.serviceId, p_date: pub.date, p_time: pub.time
+    });
+    if (error) return toast("Não deu para enviar: " + error.message);
+  } else {
+    state.bookings.unshift({ id: uid(), clientName: name, whatsapp: whats, vehicle, plate,
+      serviceId: pub.serviceId, date: pub.date, time: pub.time, status: "pendente", source: "link", createdAt: new Date().toISOString() });
+    await save();
+  }
+  const svc = svcById(pub.serviceId);
+  modal(`<h2>✅ Solicitação enviada!</h2>
+    <p style="margin:12px 0">${esc(svc.name)} — ${fmtDate(pub.date)} às ${pub.time}.<br>
+    A Raian Garage confirma pelo seu WhatsApp em breve.</p>
+    <a class="btn block" target="_blank" rel="noopener" href="${waLink(state.settings.whatsapp,
+      `Olá! Sou ${name}, acabei de solicitar ${svc.name} para ${fmtDate(pub.date)} às ${pub.time} (${vehicle}).`)}">Avisar a loja no WhatsApp</a>
+    <p style="margin-top:10px"><button class="btn ghost block" data-action="modal-close">Fechar</button></p>`);
+  pub.time = null;
+}
+
+// ----- login -----
+function renderLogin() {
+  appEl().innerHTML = `
+  ${SUPA_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — usuários demo: raian / ruan, senha demo123</div>`}
+  <div class="wrap" style="max-width:440px">
+    <div class="hero"><img src="assets/logo.svg" alt="Raian Garage"><h1>Área da loja</h1></div>
+    <div class="card">
+      <label>${SUPA_ON ? "E-mail" : "Usuário"}</label>
+      <input id="li-user" autocomplete="username" placeholder="${SUPA_ON ? "raian@exemplo.com" : "raian ou ruan"}">
+      <label>Senha</label><input id="li-pass" type="password" autocomplete="current-password">
+      <p style="margin-top:16px"><button class="btn block" data-action="do-login">Entrar</button></p>
+      <p style="margin-top:10px"><button class="btn ghost block" data-action="go-public">← Voltar para agendamento</button></p>
+    </div>
+  </div>`;
+}
+async function doLogin() {
+  const u = $("#li-user").value.trim().toLowerCase(), p = $("#li-pass").value;
+  if (!SUPA_ON) {
+    const found = DEMO_USERS[u];
+    if (!found || found.pass !== p) return toast("Usuário ou senha incorretos.");
+    user = { name: found.name, role: found.role };
+    sessionStorage.setItem("rg-demo-user", u);
+  } else {
+    const { data, error } = await sb.auth.signInWithPassword({ email: u, password: p });
+    if (error) return toast("E-mail ou senha incorretos.");
+    const { data: prof } = await sb.from("profiles").select("*").eq("id", data.user.id).single();
+    if (!prof) { await sb.auth.signOut(); return toast("Usuário sem perfil. Peça ao dono para cadastrar."); }
+    user = { name: prof.name, role: prof.role, email: u };
+  }
+  await loadInternal(); view = "app"; tab = "inicio"; renderApp();
+  toast("Bem-vindo, " + user.name + "!");
+}
+async function doLogout() {
+  if (SUPA_ON) await sb.auth.signOut(); else sessionStorage.removeItem("rg-demo-user");
+  user = null; view = "public"; await loadPublic(); renderPublic();
+}
+
+// ----- área interna -----
+const TABS = [
+  ["inicio", "🏠", "Início"], ["patio", "🚗", "Pátio"], ["agenda", "📅", "Agenda"],
+  ["ordens", "🧾", "Ordens"], ["clientes", "👥", "Clientes"], ["financeiro", "💰", "Financeiro"],
+  ["relatorios", "📊", "Relatórios"], ["posvenda", "🔁", "Pós-venda"], ["servicos", "✨", "Serviços"],
+  ["config", "⚙️", "Config"]
+];
+function renderApp() {
+  const pending = state.bookings.filter(b => b.status === "pendente").length;
+  appEl().innerHTML = `
+  ${SUPA_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho</div>`}
+  <header class="topbar">
+    <img src="assets/logo.svg" alt="">
+    <div class="grow"><b>Raian Garage</b><br><span class="small muted">${esc(user.name)} · ${user.role === "dono" ? "Dono" : "Funcionário/Sócio"}</span></div>
+    ${pending ? `<span class="badge orange">${pending} solicitação(ões)</span>` : ""}
+    <button class="btn ghost small" data-action="logout">Sair</button>
+  </header>
+  <main class="wrap">${VIEWS[tab]()}</main>
+  <nav class="bottomnav">${TABS.filter(([id]) => id !== "config" || isOwner()).map(([id, ico, label]) =>
+    `<button class="${tab === id ? "active" : ""}" data-action="tab" data-id="${id}"><span class="ico">${ico}</span>${label}</button>`).join("")}</nav>`;
+}
+const todayIso = () => iso(new Date());
+const monthOf = d => String(d).slice(0, 7);
+function financeSum(filter) { return state.finance.filter(filter).reduce((a, f) => a + (f.kind === "receita" ? 1 : -1) * Number(f.value), 0); }
+
+const VIEWS = {
+  inicio() {
+    const t = todayIso(), m = monthOf(t);
+    const dayRev = financeSum(f => f.date === t && f.kind === "receita");
+    const monRev = financeSum(f => monthOf(f.date) === m && f.kind === "receita");
+    const inPatio = state.orders.filter(o => !["entregue", "cancelada"].includes(o.status)).length;
+    const pend = state.bookings.filter(b => b.status === "pendente");
+    const goalPct = Math.min(100, state.settings.goals.monthly ? monRev / state.settings.goals.monthly * 100 : 0);
+    return `<h1>Olá, ${esc(user.name)} 👋</h1>
+    <div class="grid2" style="margin-top:14px">
+      <div class="kpi"><span>Receita de hoje</span><b>${money(dayRev)}</b><span>meta ${money(state.settings.goals.daily)}</span></div>
+      <div class="kpi"><span>Receita do mês</span><b>${money(monRev)}</b><span>meta ${money(state.settings.goals.monthly)}</span></div>
+      <div class="kpi"><span>Carros no pátio</span><b>${inPatio}</b></div>
+      <div class="kpi"><span>Solicitações pendentes</span><b>${pend.length}</b></div>
+    </div>
+    <h2>Meta do mês</h2><div class="progress"><i style="width:${goalPct}%"></i></div>
+    <p class="small muted" style="margin-top:6px">${goalPct.toFixed(0)}% de ${money(state.settings.goals.monthly)}</p>
+    ${pend.length ? `<h2>⏳ Aguardando confirmação</h2>${pend.map(bookingCard).join("")}` : ""}
+    <h2>Ações rápidas</h2>
+    <div class="row wrapflex">
+      <button class="btn" data-action="new-order">➕ Nova ordem</button>
+      <button class="btn ghost" data-action="tab" data-id="agenda">📅 Agenda</button>
+      <button class="btn ghost" data-action="share-link">🔗 Link de agendamento</button>
+    </div>`;
+  },
+  patio() {
+    const cols = ["aguardando", "lavando", "finalizando", "pronto"];
+    return `<h1>🚗 Pátio</h1><p style="margin:12px 0"><button class="btn" data-action="new-order">➕ Nova ordem</button></p>` +
+      cols.map(st => {
+        const list = state.orders.filter(o => o.status === st);
+        return `<div class="patio-col"><h2>${STATUS[st]} <span class="badge">${list.length}</span></h2>
+          ${list.length ? list.map(orderCard).join("") : `<p class="muted small">Nenhum carro.</p>`}</div>`;
+      }).join("");
+  },
+  agenda() {
+    const pend = state.bookings.filter(b => b.status === "pendente");
+    const conf = state.bookings.filter(b => b.status === "confirmada").sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    const s = state.settings;
+    return `<h1>📅 Agenda</h1>
+    <p class="muted small" style="margin:8px 0">Sábado e domingo, ${s.open}–${s.close}, almoço ${s.lunchStart}–${s.lunchEnd}, ${s.capacity} carros ao mesmo tempo.</p>
+    <h2>⏳ Solicitações pendentes (${pend.length})</h2>
+    ${pend.length ? pend.map(bookingCard).join("") : `<div class="card empty">Nenhuma solicitação aguardando.</div>`}
+    <h2>✅ Confirmadas</h2>
+    ${conf.length ? conf.map(b => `<div class="card"><b>${esc(b.clientName)}</b> · ${esc(b.vehicle)} ${b.plate ? "(" + esc(b.plate) + ")" : ""}<br>
+      <span class="muted small">${esc((svcById(b.serviceId) || {}).name || "")} — ${fmtDate(b.date)} às ${b.time}</span></div>`).join("")
+      : `<div class="card empty">Nada confirmado ainda.</div>`}`;
+  },
+  ordens() {
+    const list = [...state.orders].sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+    return `<h1>🧾 Ordens de serviço</h1><p style="margin:12px 0"><button class="btn" data-action="new-order">➕ Nova ordem / orçamento</button></p>
+    ${list.length ? list.map(orderCard).join("") : `<div class="card empty">Nenhuma ordem ainda.</div>`}`;
+  },
+  clientes() {
+    return `<h1>👥 Clientes</h1>
+    <p style="margin:12px 0"><input id="cli-search" placeholder="Buscar nome, carro ou placa…" data-input="cli-search"></p>
+    <div id="cli-list">${clientList("")}</div>
+    <h2>Novo cliente</h2><div class="card">
+      <label>Nome</label><input id="nc-name"><label>WhatsApp</label><input id="nc-whats" inputmode="tel">
+      <label>Carro</label><input id="nc-vehicle"><label>Placa</label><input id="nc-plate" style="text-transform:uppercase">
+      <p style="margin-top:14px"><button class="btn block" data-action="add-client">Cadastrar</button></p></div>`;
+  },
+  financeiro() {
+    const m = monthOf(todayIso());
+    const entries = [...state.finance].sort((a, b) => b.date.localeCompare(a.date));
+    const commissions = {};
+    for (const o of state.orders) if (o.status === "entregue" && monthOf(o.date) === m)
+      commissions[o.employee || "—"] = (commissions[o.employee || "—"] || 0) + orderCommission(state, o);
+    return `<h1>💰 Financeiro</h1>
+    <div class="grid2" style="margin-top:14px">
+      <div class="kpi"><span>Saldo do mês</span><b>${money(financeSum(f => monthOf(f.date) === m))}</b></div>
+      <div class="kpi"><span>Saldo geral</span><b>${money(financeSum(() => true))}</b></div>
+    </div>
+    <h2>Comissões do mês</h2>
+    <div class="card">${Object.keys(commissions).length
+      ? Object.entries(commissions).map(([n, v]) => `<div class="row"><span class="grow">${esc(n)}</span><b>${money(v)}</b></div>`).join("")
+      : `<span class="muted">Nenhuma ordem entregue este mês.</span>`}
+      <p class="small muted" style="margin-top:8px">Comissão por serviço (geral ${state.settings.generalCommission}% de reserva).</p></div>
+    <h2>Lançamento manual</h2><div class="card">
+      <label>Tipo</label><select id="fin-kind"><option value="receita">Receita</option><option value="despesa">Despesa</option></select>
+      <label>Descrição</label><input id="fin-desc"><label>Valor (R$)</label><input id="fin-value" inputmode="decimal">
+      <label>Data</label><input id="fin-date" type="date" value="${todayIso()}">
+      <p style="margin-top:14px"><button class="btn block" data-action="add-finance">Lançar</button></p></div>
+    <h2>Histórico</h2>
+    ${entries.length ? `<div class="card"><table><tr><th>Data</th><th>Descrição</th><th class="num">Valor</th><th></th></tr>
+      ${entries.map(f => `<tr><td>${fmtDate(f.date)}</td><td>${esc(f.desc)}${f.example ? ' <span class="badge">exemplo</span>' : ""}</td>
+        <td class="num" style="color:${f.kind === "receita" ? "var(--green)" : "var(--red)"}">${f.kind === "receita" ? "+" : "−"} ${money(f.value)}</td>
+        <td>${isOwner() ? `<button class="btn ghost small" data-action="del-finance" data-id="${f.id}">🗑</button>` : ""}</td></tr>`).join("")}
+      </table></div>` : `<div class="card empty">Nenhum lançamento.</div>`}`;
+  },
+  relatorios() {
+    const byService = {}, byMonth = {};
+    for (const o of state.orders) if (o.status === "entregue") {
+      byMonth[monthOf(o.date)] = (byMonth[monthOf(o.date)] || 0) + orderTotal(state, o);
+      for (const id of o.items) byService[id] = (byService[id] || 0) + 1;
+    }
+    const maxM = Math.max(1, ...Object.values(byMonth));
+    return `<h1>📊 Relatórios</h1>
+    <h2>Receita por mês (ordens entregues)</h2><div class="card">
+      ${Object.keys(byMonth).length ? Object.entries(byMonth).sort().map(([m, v]) =>
+        `<div style="margin-bottom:10px"><div class="row"><span class="grow">${m}</span><b>${money(v)}</b></div>
+         <div class="progress"><i style="width:${v / maxM * 100}%"></i></div></div>`).join("")
+        : `<span class="muted">Sem ordens entregues ainda.</span>`}</div>
+    <h2>Serviços mais feitos</h2><div class="card">
+      ${Object.keys(byService).length ? Object.entries(byService).sort((a, b) => b[1] - a[1]).map(([id, n]) =>
+        `<div class="row"><span class="grow">${esc((svcById(id) || {}).name || id)}</span><span class="badge orange">${n}x</span></div>`).join("")
+        : `<span class="muted">Nada por aqui ainda.</span>`}</div>
+    <h2>Metas</h2><div class="card">
+      <p>Diária: <b>${money(state.settings.goals.daily)}</b> · Mensal: <b>${money(state.settings.goals.monthly)}</b></p>
+      ${isOwner() ? `<label>Meta diária (R$)</label><input id="goal-daily" inputmode="decimal" value="${state.settings.goals.daily}">
+      <label>Meta mensal (R$)</label><input id="goal-monthly" inputmode="decimal" value="${state.settings.goals.monthly}">
+      <p style="margin-top:12px"><button class="btn block" data-action="save-goals">Salvar metas</button></p>` : ""}</div>`;
+  },
+  posvenda() {
+    const done = new Set(state.followupsDone || []);
+    const list = state.orders.filter(o => o.status === "entregue" && !done.has(o.id));
+    return `<h1>🔁 Pós-venda</h1><p class="muted small" style="margin:8px 0">Clientes que já retiraram o carro — mande um retorno e convide para a próxima lavagem.</p>
+    ${list.length ? list.map(o => `<div class="card"><b>${esc(o.clientName)}</b> · ${esc(o.vehicle)}<br>
+      <span class="muted small">Entregue em ${fmtDate(o.date)} — ${o.items.map(id => esc((svcById(id) || {}).name || "")).join(", ")}</span>
+      <div class="row" style="margin-top:12px">
+        <a class="btn small grow" target="_blank" rel="noopener" href="${waLink(o.whatsapp,
+          `Olá, ${o.clientName}! Aqui é da Raian Garage. Como ficou o carro depois do serviço? Quando quiser agendar a próxima, é só chamar. 🚗✨`)}">💬 Chamar no WhatsApp</a>
+        <button class="btn ghost small" data-action="followup-done" data-id="${o.id}">Feito ✓</button></div></div>`).join("")
+      : `<div class="card empty">Nenhum retorno pendente.</div>`}`;
+  },
+  servicos() {
+    return `<h1>✨ Serviços e preços</h1>
+    ${state.settings.priceNotice ? `<p class="small muted" style="margin:8px 0">Preços fictícios por enquanto — a vitrine avisa "tabela em atualização".</p>` : ""}
+    ${state.services.map(sv => `<div class="card">
+      <div class="row"><b class="grow">${esc(sv.name)}</b><span class="price">${money(sv.price)}</span>
+      ${sv.active ? `<span class="badge green">ativo</span>` : `<span class="badge red">oculto</span>`}</div>
+      <p class="muted small">⏱ ${sv.durationMin}min · comissão ${sv.commission === null || sv.commission === undefined ? state.settings.generalCommission + "% (geral)" : sv.commission + "%"}</p>
+      ${isOwner() ? `<div class="grid2">
+        <div><label>Preço (R$)</label><input id="svc-price-${sv.id}" inputmode="decimal" value="${sv.price}"></div>
+        <div><label>Duração (min)</label><input id="svc-dur-${sv.id}" inputmode="numeric" value="${sv.durationMin}"></div>
+        <div><label>Comissão % (vazio = geral)</label><input id="svc-com-${sv.id}" inputmode="decimal" value="${sv.commission ?? ""}"></div>
+        <div><label>Nome</label><input id="svc-name-${sv.id}" value="${esc(sv.name)}"></div></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn small grow" data-action="save-service" data-id="${sv.id}">Salvar</button>
+        <button class="btn ghost small" data-action="toggle-service" data-id="${sv.id}">${sv.active ? "Ocultar" : "Mostrar"}</button></div>` : ""}
+    </div>`).join("")}
+    ${isOwner() ? `<h2>Novo serviço</h2><div class="card">
+      <label>Nome</label><input id="ns-name"><label>Preço (R$)</label><input id="ns-price" inputmode="decimal">
+      <label>Duração (min)</label><input id="ns-dur" inputmode="numeric" value="60">
+      <p style="margin-top:14px"><button class="btn block" data-action="add-service">Adicionar</button></p></div>
+    <div class="card"><label>Comissão geral de reserva (%)</label>
+      <input id="gen-com" inputmode="decimal" value="${state.settings.generalCommission}">
+      <label class="checkline"><input type="checkbox" id="price-notice" ${state.settings.priceNotice ? "checked" : ""}> Avisar "tabela em atualização" na vitrine</label>
+      <p style="margin-top:12px"><button class="btn block" data-action="save-commission">Salvar</button></p></div>` : ""}`;
+  },
+  config() {
+    if (!isOwner()) return `<div class="card empty">Só o dono acessa as configurações.</div>`;
+    const s = state.settings;
+    const dow = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+    return `<h1>⚙️ Configurações da loja</h1><div class="card">
+      <label>Nome</label><input id="cf-name" value="${esc(s.name)}">
+      <label>WhatsApp da loja</label><input id="cf-whats" inputmode="tel" value="${esc(s.whatsapp)}">
+      <label>Endereço</label><input id="cf-address" value="${esc(s.address)}">
+      <label>CNPJ (opcional — vazio não aparece)</label><input id="cf-cnpj" value="${esc(s.cnpj)}">
+      <label>E-mail (opcional)</label><input id="cf-email" value="${esc(s.email)}">
+      <h2>Horários e vagas</h2>
+      <div class="row wrapflex">${dow.map((d, i) => `<label class="checkline" style="border:none;padding:4px 0">
+        <input type="checkbox" id="cf-day-${i}" ${s.openDays.includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</div>
+      <div class="grid2">
+        <div><label>Abre</label><input id="cf-open" type="time" value="${s.open}"></div>
+        <div><label>Fecha</label><input id="cf-close" type="time" value="${s.close}"></div>
+        <div><label>Almoço início</label><input id="cf-lunch1" type="time" value="${s.lunchStart}"></div>
+        <div><label>Almoço fim</label><input id="cf-lunch2" type="time" value="${s.lunchEnd}"></div>
+        <div><label>Carros ao mesmo tempo</label><input id="cf-cap" inputmode="numeric" value="${s.capacity}"></div>
+        <div><label>Grade (min)</label><input id="cf-slot" inputmode="numeric" value="${s.slotMinutes}"></div>
+        <div><label>Antecedência mínima (min)</label><input id="cf-adv" inputmode="numeric" value="${s.minAdvanceMin}"></div>
+        <div><label>Janela de agendamento (dias)</label><input id="cf-window" inputmode="numeric" value="${s.windowDays}"></div>
+      </div>
+      <p style="margin-top:16px"><button class="btn block" data-action="save-settings">Salvar configurações</button></p></div>
+    <h2>Bloquear um dia</h2><div class="card">
+      <label>Data</label><input id="blk-date" type="date"><label>Motivo</label><input id="blk-reason" placeholder="Ex.: feriado">
+      <p style="margin-top:12px"><button class="btn ghost block" data-action="add-block">Bloquear dia</button></p>
+      ${(s.blocked || []).map((b, i) => `<div class="row" style="margin-top:8px"><span class="grow">${fmtDate(b.date)} ${b.reason ? "— " + esc(b.reason) : ""}</span>
+        <button class="btn ghost small" data-action="del-block" data-id="${i}">Desbloquear</button></div>`).join("")}</div>
+    <h2>Equipe e acessos</h2><div class="card">
+      <p><b>Raian</b> — Dono (tudo, inclusive configurações e exclusões)</p>
+      <p style="margin-top:6px"><b>Ruan</b> — Funcionário/Sócio (vê financeiro, relatórios, metas e comissões)</p>
+      <p class="small muted" style="margin-top:10px">${SUPA_ON
+        ? "Usuários e senhas são gerenciados no Supabase (Authentication → Users) e o papel em Table Editor → profiles. Ver README."
+        : "No modo demonstração: raian/ruan, senha demo123. No Supabase, cada um terá e-mail e senha próprios (README)."}</p></div>
+    <h2>Dados de exemplo</h2><div class="card">
+      <p class="small muted">Remove clientes, solicitações, ordens e lançamentos marcados como exemplo, sem apagar serviços, horários nem a estrutura.</p>
+      <p style="margin-top:12px"><button class="btn danger block" data-action="clear-examples">Limpar dados de exemplo</button></p></div>`;
+  }
+};
+
+function bookingCard(b) {
+  const svc = svcById(b.serviceId) || {};
+  return `<div class="card">
+    <div class="row"><b class="grow">${esc(b.clientName)}${b.example ? ' <span class="badge">exemplo</span>' : ""}</b><span class="badge orange">pendente</span></div>
+    <p class="muted small" style="margin-top:6px">🚗 ${esc(b.vehicle)} ${b.plate ? "(" + esc(b.plate) + ")" : ""}<br>
+    ✨ ${esc(svc.name || "")} · 📅 ${fmtDate(b.date)} às ${b.time}<br>💬 ${esc(fmtWhats(b.whatsapp))}</p>
+    <div class="row" style="margin-top:12px">
+      <button class="btn small grow" data-action="confirm-booking" data-id="${b.id}">✅ Confirmar</button>
+      <button class="btn ghost small grow" data-action="reject-booking" data-id="${b.id}">Recusar</button>
+    </div></div>`;
+}
+function orderCard(o) {
+  const next = { aguardando: "lavando", lavando: "finalizando", finalizando: "pronto", pronto: "entregue" }[o.status];
+  return `<div class="card">
+    <div class="row"><b class="grow">${esc(o.vehicle)} ${o.plate ? "(" + esc(o.plate) + ")" : ""}${o.example ? ' <span class="badge">exemplo</span>' : ""}</b>
+    <span class="badge ${o.status === "pronto" ? "green" : o.status === "entregue" ? "blue" : "orange"}">${STATUS[o.status]}</span></div>
+    <p class="muted small" style="margin-top:6px">👤 ${esc(o.clientName)} · 📅 ${fmtDate(o.date)} às ${o.time} · responsável: ${esc(o.employee || "—")}<br>
+    ✨ ${o.items.map(id => esc((svcById(id) || {}).name || "")).join(", ")} · <b class="orange">${money(orderTotal(state, o))}</b></p>
+    <div class="row wrapflex" style="margin-top:12px">
+      ${next ? `<button class="btn small" data-action="advance-order" data-id="${o.id}">▶ ${STATUS[next]}</button>` : ""}
+      <button class="btn ghost small" data-action="open-order" data-id="${o.id}">Abrir / checklist</button>
+      <a class="btn ghost small" target="_blank" rel="noopener" href="${waLink(o.whatsapp,
+        o.status === "pronto" ? `Olá, ${o.clientName}! Seu carro está pronto aqui na Raian Garage. 🚗✨`
+          : `Olá, ${o.clientName}! Aqui é da Raian Garage, sobre o seu carro (${o.vehicle}).`)}">💬 WhatsApp</a>
+    </div></div>`;
+}
+function clientList(q) {
+  const list = state.clients.filter(c => !q || JSON.stringify(c).toLowerCase().includes(q.toLowerCase()));
+  if (!list.length) return `<div class="card empty">Nenhum cliente encontrado.</div>`;
+  return list.map(c => {
+    const hist = state.orders.filter(o => o.clientName === c.name);
+    return `<div class="card"><b>${esc(c.name)}${c.example ? ' <span class="badge">exemplo</span>' : ""}</b>
+      <p class="muted small">💬 ${esc(fmtWhats(c.whatsapp))}<br>
+      🚗 ${(c.vehicles || []).map(v => esc(v.model) + (v.plate ? " (" + esc(v.plate) + ")" : "")).join(", ") || "—"}<br>
+      🧾 ${hist.length} ordem(ns)${hist.length ? " · última em " + fmtDate(hist[hist.length - 1].date) : ""}</p>
+      <div class="row" style="margin-top:10px">
+        <a class="btn ghost small" target="_blank" rel="noopener" href="${waLink(c.whatsapp, `Olá, ${c.name}! Aqui é da Raian Garage.`)}">💬 WhatsApp</a>
+        ${isOwner() ? `<button class="btn ghost small" data-action="del-client" data-id="${c.id}">🗑 Excluir</button>` : ""}
+      </div></div>`;
+  }).join("");
+}
+
+// ----- ordem / checklist / PDF -----
+function newOrderModal() {
+  modal(`<h2>➕ Nova ordem / orçamento</h2>
+    <label>Cliente</label><input id="no-name"><label>WhatsApp</label><input id="no-whats" inputmode="tel">
+    <label>Carro</label><input id="no-vehicle"><label>Placa</label><input id="no-plate" style="text-transform:uppercase">
+    <label>Data</label><input id="no-date" type="date" value="${todayIso()}">
+    <label>Hora de entrada</label><input id="no-time" type="time" value="08:00">
+    <label>Responsável</label><select id="no-emp"><option>Raian</option><option>Ruan</option></select>
+    <h2>Serviços</h2>
+    ${state.services.filter(s => s.active).map(s => `<label class="checkline">
+      <input type="checkbox" class="no-item" value="${s.id}"> <span class="grow">${esc(s.name)}</span> <b class="orange">${money(s.price)}</b></label>`).join("")}
+    <label>Desconto (R$)</label><input id="no-discount" inputmode="decimal" value="0">
+    <div class="row" style="margin-top:16px">
+      <button class="btn ghost grow" data-action="modal-close">Voltar</button>
+      <button class="btn grow" data-action="create-order">Criar ordem</button></div>`);
+}
+async function photoUrl(p) {
+  if (!p.path) return p.url || "";
+  if (signedUrls[p.path]) return signedUrls[p.path];
+  const { data } = await sb.storage.from("checklist-photos").createSignedUrl(p.path, 3600);
+  signedUrls[p.path] = data ? data.signedUrl : "";
+  return signedUrls[p.path];
+}
+async function openOrder(id) {
+  const o = state.orders.find(x => x.id === id); if (!o) return;
+  o.checklist = o.checklist || { items: {}, notes: "", photos: [] };
+  const photos = [];
+  for (const p of o.checklist.photos) photos.push(await photoUrl(p));
+  modal(`<div class="row"><h2 class="grow">🧾 ${esc(o.vehicle)} ${o.plate ? "(" + esc(o.plate) + ")" : ""}</h2>
+    <span class="badge orange">${STATUS[o.status]}</span></div>
+    <p class="muted small">👤 ${esc(o.clientName)} · 💬 ${esc(fmtWhats(o.whatsapp))} · 📅 ${fmtDate(o.date)} às ${o.time}<br>
+    ✨ ${o.items.map(i => esc((svcById(i) || {}).name || "")).join(", ")} · <b class="orange">${money(orderTotal(state, o))}</b>
+    · comissão ${money(orderCommission(state, o))} (${esc(o.employee || "—")})</p>
+    <h2>Checklist de entrada</h2>
+    ${CHECK_ITEMS.map(item => `<label class="checkline">
+      <input type="checkbox" data-check="${esc(item)}" data-order="${o.id}" ${o.checklist.items[item] ? "checked" : ""}>
+      <span class="grow">${esc(item)}</span></label>`).join("")}
+    <label>Observações / avarias</label>
+    <textarea id="ck-notes" rows="3" placeholder="Ex.: risco no para-choque traseiro">${esc(o.checklist.notes || "")}</textarea>
+    <h2>📸 Fotos do checklist</h2>
+    <p class="small muted">Foto tirada na hora, pela câmera — prova do estado do carro na entrada.</p>
+    <div class="photos">${photos.map(u => u ? `<img src="${u}" alt="Foto do checklist">` : "").join("")}</div>
+    <p style="margin-top:12px">
+      <label class="btn block" for="ck-photo">📷 Tirar foto agora</label>
+      <input id="ck-photo" type="file" accept="image/*" capture="environment" data-order="${o.id}" style="display:none">
+    </p>
+    <div class="row wrapflex" style="margin-top:16px">
+      <button class="btn ghost grow" data-action="modal-close">Fechar</button>
+      <button class="btn ghost grow" data-action="print-order" data-id="${o.id}">🖨 PDF / imprimir</button>
+      ${isOwner() && o.status !== "cancelada" ? `<button class="btn danger grow" data-action="cancel-order" data-id="${o.id}">Cancelar ordem</button>` : ""}
+    </div>`);
+  $("#ck-notes").addEventListener("change", async e => { o.checklist.notes = e.target.value; await save(); toast("Observações salvas."); });
+  document.querySelectorAll("[data-check]").forEach(el => el.addEventListener("change", async () => {
+    o.checklist.items[el.dataset.check] = el.checked; await save();
+  }));
+  $("#ck-photo").addEventListener("change", e => handlePhoto(o, e.target.files[0]));
+}
+async function handlePhoto(order, file) {
+  if (!file) return;
+  toast("Salvando foto…");
+  if (SUPA_ON) {
+    const path = order.id + "/" + Date.now() + ".jpg";
+    const { error } = await sb.storage.from("checklist-photos").upload(path, file, { contentType: file.type || "image/jpeg" });
+    if (error) return toast("Erro no upload: " + error.message);
+    order.checklist.photos.push({ path, at: new Date().toISOString() });
+  } else {
+    const dataUrl = await compressImage(file);
+    order.checklist.photos.push({ url: dataUrl, at: new Date().toISOString() });
+  }
+  await save(); toast("Foto salva no checklist ✅"); openOrder(order.id);
+}
+function compressImage(file) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 900 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = img.width * scale; c.height = img.height * scale;
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL("image/jpeg", 0.72));
+    };
+    img.onerror = () => resolve("");
+    img.src = URL.createObjectURL(file);
+  });
+}
+function printOrder(id) {
+  const o = state.orders.find(x => x.id === id); if (!o) return;
+  const s = state.settings;
+  let el = document.querySelector(".print-area");
+  if (!el) { el = document.createElement("div"); el.className = "print-area"; document.body.appendChild(el); }
+  el.innerHTML = `
+    <div class="head"><img src="assets/logo.svg" alt=""><div>
+      <h1>${esc(s.name)}</h1><p>${esc(s.subtitle)}<br>${esc(s.address)}<br>WhatsApp ${esc(fmtWhats(s.whatsapp))}${s.cnpj ? "<br>CNPJ " + esc(s.cnpj) : ""}${s.email ? "<br>" + esc(s.email) : ""}</p></div></div>
+    <h2 style="margin:20px 0 8px">Ordem de serviço</h2>
+    <p><b>Cliente:</b> ${esc(o.clientName)} · <b>WhatsApp:</b> ${esc(fmtWhats(o.whatsapp))}<br>
+    <b>Veículo:</b> ${esc(o.vehicle)} ${o.plate ? "(" + esc(o.plate) + ")" : ""} · <b>Data:</b> ${fmtDate(o.date)} às ${o.time} · <b>Status:</b> ${STATUS[o.status]}</p>
+    <table style="margin-top:14px"><tr><th>Serviço</th><th class="num">Valor</th></tr>
+    ${o.items.map(i => { const sv = svcById(i) || {}; return `<tr><td>${esc(sv.name || "")}</td><td class="num">${money(sv.price)}</td></tr>`; }).join("")}
+    ${o.discount ? `<tr><td>Desconto</td><td class="num">− ${money(o.discount)}</td></tr>` : ""}
+    <tr><td><b>Total</b></td><td class="num"><b>${money(orderTotal(state, o))}</b></td></tr></table>
+    ${o.checklist && o.checklist.notes ? `<p style="margin-top:14px"><b>Observações do checklist:</b> ${esc(o.checklist.notes)}</p>` : ""}
+    <p style="margin-top:28px">Assinatura: ___________________________________</p>`;
+  window.print();
+}
+
+// ----- ações -----
+async function setBookingStatus(b, status) {
+  b.status = status;
+  if (SUPA_ON && b.remoteId)
+    await sb.from("booking_requests").update({ status }).eq("id", b.remoteId);
+  await save();
+}
+document.addEventListener("click", async e => {
+  const el = e.target.closest("[data-action]"); if (!el) return;
+  const a = el.dataset.action, id = el.dataset.id;
+  if (a === "modal-back" && e.target !== el) return;
+  if (a === "modal-close" || a === "modal-back") return closeModal();
+  if (a === "pub-service") { pub.serviceId = id; pub.time = null; return renderPublic(); }
+  if (a === "pub-day") { pub.date = id; pub.time = null; return renderPublic(); }
+  if (a === "pub-time") { pub.time = id; return renderPublic(); }
+  if (a === "pub-submit") return submitBooking();
+  if (a === "go-login") { view = "login"; return renderLogin(); }
+  if (a === "go-public") { view = "public"; await loadPublic(); return renderPublic(); }
+  if (a === "do-login") return doLogin();
+  if (a === "logout") return doLogout();
+  if (a === "tab") { tab = id; return renderApp(); }
+  if (a === "share-link") {
+    const url = location.origin + location.pathname;
+    if (navigator.share) navigator.share({ title: "Raian Garage — agendamento", url }).catch(() => {});
+    else { await navigator.clipboard.writeText(url).catch(() => {}); toast("Link copiado: " + url); }
+    return;
+  }
+  if (a === "confirm-booking") {
+    const b = state.bookings.find(x => x.id === id); if (!b) return;
+    const slot = daySlots(state, b.date, b.serviceId).slots.find(x => x.time === b.time);
+    if (slot && !slot.free && slot.reason === "lotado" &&
+        !confirm("Esse horário já lotou. Confirmar mesmo assim (encaixe)?")) return;
+    await setBookingStatus(b, "confirmada");
+    state.orders.unshift({ id: uid(), clientName: b.clientName, whatsapp: b.whatsapp, vehicle: b.vehicle, plate: b.plate,
+      items: [b.serviceId], date: b.date, time: b.time, status: "aguardando", discount: 0, employee: "Raian",
+      checklist: { items: {}, notes: "", photos: [] }, createdAt: new Date().toISOString() });
+    await save(); renderApp(); toast("Agendamento confirmado e ordem criada ✅");
+    return;
+  }
+  if (a === "reject-booking") {
+    const b = state.bookings.find(x => x.id === id); if (!b) return;
+    modal(`<h2>Recusar este agendamento?</h2>
+      <div class="card" style="margin-top:14px"><b>${esc(b.clientName)}</b><br>
+      <span class="muted">🚗 ${esc(b.vehicle)} ${b.plate ? "(" + esc(b.plate) + ")" : ""}<br>
+      ✨ ${esc((svcById(b.serviceId) || {}).name || "")} · 📅 ${fmtDate(b.date)} às ${b.time}</span></div>
+      <div class="row" style="margin-top:16px">
+        <button class="btn ghost grow" data-action="modal-close">Voltar</button>
+        <button class="btn danger grow" data-action="reject-confirm" data-id="${b.id}">Sim, recusar</button></div>`);
+    return;
+  }
+  if (a === "reject-confirm") {
+    const b = state.bookings.find(x => x.id === id); if (!b) return;
+    await setBookingStatus(b, "recusada"); closeModal(); renderApp(); toast("Solicitação recusada.");
+    return;
+  }
+  if (a === "new-order") return newOrderModal();
+  if (a === "create-order") {
+    const items = [...document.querySelectorAll(".no-item:checked")].map(x => x.value);
+    const name = $("#no-name").value.trim(), vehicle = $("#no-vehicle").value.trim();
+    if (!name || !vehicle || !items.length) return toast("Preencha cliente, carro e ao menos um serviço.");
+    state.orders.unshift({ id: uid(), clientName: name, whatsapp: $("#no-whats").value.replace(/\D/g, ""),
+      vehicle, plate: $("#no-plate").value.trim().toUpperCase(), items,
+      date: $("#no-date").value, time: $("#no-time").value, status: "aguardando",
+      discount: Number($("#no-discount").value.replace(",", ".")) || 0, employee: $("#no-emp").value,
+      checklist: { items: {}, notes: "", photos: [] }, createdAt: new Date().toISOString() });
+    await save(); closeModal(); tab = "patio"; renderApp(); toast("Ordem criada ✅");
+    return;
+  }
+  if (a === "advance-order") {
+    const o = state.orders.find(x => x.id === id); if (!o) return;
+    const next = { aguardando: "lavando", lavando: "finalizando", finalizando: "pronto", pronto: "entregue" }[o.status];
+    if (!next) return;
+    o.status = next;
+    if (next === "entregue") {
+      o.closedAt = new Date().toISOString();
+      state.finance.unshift({ id: uid(), kind: "receita", desc: `OS ${o.vehicle} (${o.clientName})`,
+        value: orderTotal(state, o), date: todayIso(), orderId: o.id });
+      toast("Entregue! Receita lançada no financeiro 💰");
+    } else toast("Status: " + STATUS[next]);
+    await save(); renderApp(); return;
+  }
+  if (a === "open-order") return openOrder(id);
+  if (a === "print-order") return printOrder(id);
+  if (a === "cancel-order") {
+    if (!confirm("Cancelar esta ordem?")) return;
+    const o = state.orders.find(x => x.id === id); o.status = "cancelada";
+    await save(); closeModal(); renderApp(); toast("Ordem cancelada."); return;
+  }
+  if (a === "add-client") {
+    const name = $("#nc-name").value.trim(); if (!name) return toast("Informe o nome.");
+    state.clients.unshift({ id: uid(), name, whatsapp: $("#nc-whats").value.replace(/\D/g, ""),
+      vehicles: $("#nc-vehicle").value.trim() ? [{ id: uid(), model: $("#nc-vehicle").value.trim(), plate: $("#nc-plate").value.trim().toUpperCase() }] : [] });
+    await save(); renderApp(); toast("Cliente cadastrado ✅"); return;
+  }
+  if (a === "del-client") {
+    if (!confirm("Excluir este cliente?")) return;
+    state.clients = state.clients.filter(c => c.id !== id); await save(); renderApp(); return;
+  }
+  if (a === "add-finance") {
+    const value = Number($("#fin-value").value.replace(",", "."));
+    if (!$("#fin-desc").value.trim() || !(value > 0)) return toast("Preencha descrição e valor.");
+    state.finance.unshift({ id: uid(), kind: $("#fin-kind").value, desc: $("#fin-desc").value.trim(), value, date: $("#fin-date").value });
+    await save(); renderApp(); toast("Lançamento salvo ✅"); return;
+  }
+  if (a === "del-finance") {
+    if (!confirm("Excluir este lançamento?")) return;
+    state.finance = state.finance.filter(f => f.id !== id); await save(); renderApp(); return;
+  }
+  if (a === "save-goals") {
+    state.settings.goals = { daily: Number($("#goal-daily").value.replace(",", ".")) || 0,
+      monthly: Number($("#goal-monthly").value.replace(",", ".")) || 0 };
+    await save(); renderApp(); toast("Metas salvas 🎯"); return;
+  }
+  if (a === "followup-done") {
+    state.followupsDone = [...(state.followupsDone || []), id]; await save(); renderApp(); return;
+  }
+  if (a === "save-service") {
+    const sv = svcById(id);
+    sv.name = $("#svc-name-" + id).value.trim() || sv.name;
+    sv.price = Number($("#svc-price-" + id).value.replace(",", ".")) || sv.price;
+    sv.durationMin = Number($("#svc-dur-" + id).value) || sv.durationMin;
+    const com = $("#svc-com-" + id).value.trim();
+    sv.commission = com === "" ? null : Number(com.replace(",", "."));
+    await save(); renderApp(); toast("Serviço atualizado ✅"); return;
+  }
+  if (a === "toggle-service") { const sv = svcById(id); sv.active = !sv.active; await save(); renderApp(); return; }
+  if (a === "add-service") {
+    const name = $("#ns-name").value.trim(); if (!name) return toast("Informe o nome do serviço.");
+    state.services.push({ id: uid(), name, price: Number($("#ns-price").value.replace(",", ".")) || 0,
+      durationMin: Number($("#ns-dur").value) || 60, active: true, commission: null });
+    await save(); renderApp(); toast("Serviço adicionado ✅"); return;
+  }
+  if (a === "save-commission") {
+    state.settings.generalCommission = Number($("#gen-com").value.replace(",", ".")) || 0;
+    state.settings.priceNotice = $("#price-notice").checked;
+    await save(); renderApp(); toast("Salvo ✅"); return;
+  }
+  if (a === "save-settings") {
+    const s = state.settings;
+    s.name = $("#cf-name").value.trim() || s.name;
+    s.whatsapp = $("#cf-whats").value.replace(/\D/g, "");
+    s.address = $("#cf-address").value.trim(); s.cnpj = $("#cf-cnpj").value.trim(); s.email = $("#cf-email").value.trim();
+    s.openDays = [0, 1, 2, 3, 4, 5, 6].filter(i => $("#cf-day-" + i).checked);
+    s.open = $("#cf-open").value; s.close = $("#cf-close").value;
+    s.lunchStart = $("#cf-lunch1").value; s.lunchEnd = $("#cf-lunch2").value;
+    s.capacity = Math.max(1, Number($("#cf-cap").value) || 2);
+    s.slotMinutes = Math.max(10, Number($("#cf-slot").value) || 30);
+    s.minAdvanceMin = Math.max(0, Number($("#cf-adv").value) || 0);
+    s.windowDays = Math.max(1, Number($("#cf-window").value) || 30);
+    await save(); renderApp(); toast("Configurações salvas ✅"); return;
+  }
+  if (a === "add-block") {
+    if (!$("#blk-date").value) return toast("Escolha a data.");
+    state.settings.blocked = [...(state.settings.blocked || []), { date: $("#blk-date").value, reason: $("#blk-reason").value.trim() }];
+    await save(); renderApp(); toast("Dia bloqueado."); return;
+  }
+  if (a === "del-block") {
+    state.settings.blocked.splice(Number(id), 1); await save(); renderApp(); return;
+  }
+  if (a === "clear-examples") {
+    if (!confirm("Remover todos os dados de exemplo? Serviços e horários ficam.")) return;
+    state.clients = state.clients.filter(x => !x.example);
+    state.bookings = state.bookings.filter(x => !x.example);
+    state.orders = state.orders.filter(x => !x.example);
+    state.finance = state.finance.filter(x => !x.example);
+    await save(); renderApp(); toast("Dados de exemplo removidos 🧹"); return;
+  }
+});
+document.addEventListener("input", e => {
+  if (e.target.dataset && e.target.dataset.input === "cli-search")
+    $("#cli-list").innerHTML = clientList(e.target.value);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+
+// ----- início -----
+(async function init() {
+  if (CFG.supabaseUrl && CFG.supabaseAnonKey) {
+    try {
+      await loadSupabaseLib();
+      sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+      SUPA_ON = true;
+    } catch (e) { /* sem rede/CDN: cai para demonstração com aviso */ }
+  }
+  if (SUPA_ON) {
+    const { data } = await sb.auth.getSession();
+    if (data.session) {
+      const { data: prof } = await sb.from("profiles").select("*").eq("id", data.session.user.id).single();
+      if (prof) { user = { name: prof.name, role: prof.role, email: data.session.user.email }; await loadInternal(); view = "app"; return renderApp(); }
+    }
+  } else {
+    const u = sessionStorage.getItem("rg-demo-user");
+    if (u && DEMO_USERS[u]) { user = { name: DEMO_USERS[u].name, role: DEMO_USERS[u].role }; await loadInternal(); view = "app"; return renderApp(); }
+  }
+  await loadPublic(); renderPublic();
+})();
+}
