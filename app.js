@@ -376,53 +376,61 @@ function renderPublic() {
   if (!pub.date) { const first = days.find(d => s.openDays.includes(d.getDay())); pub.date = iso(first || days[0]); }
   const day = daySlots(state, pub.date, pub.serviceId);
   const dow = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+  const svcIco = { "lav-basica": "🚿", "lav-premium": "🫧", "cera": "✨", "plasticos": "🛡️", "interna": "🧽" };
   appEl().innerHTML = `
   ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho. Configure o Firebase (README) para uso real.</div>`}
   <div class="wrap">
     <div class="hero">
-      <img src="assets/logo.svg" alt="Raian Garage">
+      <div class="hero-logo"><img src="assets/logo.svg" alt="Raian Garage"></div>
       <h1>${esc(s.name)}</h1>
-      <p class="muted">${esc(s.subtitle)}</p>
-      <p class="small" style="margin-top:8px">🕖 Sábado e domingo, ${esc(s.open)} às ${esc(s.close)} (almoço ${esc(s.lunchStart)}–${esc(s.lunchEnd)})<br>
-      📍 ${esc(s.address)}${s.cnpj ? `<br>CNPJ ${esc(s.cnpj)}` : ""}</p>
-      <p style="margin-top:12px"><a class="btn ghost small" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Vim pelo link da Raian Garage.")}">💬 WhatsApp ${esc(fmtWhats(s.whatsapp))}</a> ${installBtnHtml()}</p>
+      <p class="hero-sub">${esc(s.subtitle)}</p>
+      <div class="hero-info">
+        <span>🕖 Sábado e domingo, ${esc(s.open)} às ${esc(s.close)} (almoço ${esc(s.lunchStart)}–${esc(s.lunchEnd)})</span>
+        <span>📍 ${esc(s.address)}${s.cnpj ? ` · CNPJ ${esc(s.cnpj)}` : ""}</span>
+      </div>
+      <div class="hero-actions"><a class="btn btn-neon small" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Vim pelo link da Raian Garage.")}">💬 WhatsApp ${esc(fmtWhats(s.whatsapp))}</a> ${installBtnHtml("btn btn-outline-neon small")}</div>
     </div>
     ${publicError ? `<div class="card" style="border-color:var(--orange)">
       <b>⚠️ Agendamento online instável no momento.</b>
       <p class="small muted" style="margin:8px 0">Sem problema: agende direto pelo WhatsApp da loja.</p>
       <a class="btn block" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Quero agendar um horário na Raian Garage.")}">💬 Agendar pelo WhatsApp</a>
     </div>` : ""}
-    <h2>1. Escolha o serviço</h2>
+    <h2 class="step-title"><span class="step-num">1</span>Escolha o serviço</h2>
     ${s.priceNotice ? `<p class="small muted">Tabela de preços em atualização — confirme o valor final pelo WhatsApp.</p>` : ""}
     <div class="services">
       ${state.services.filter(x => x.active).map(x => `
         <button class="service-card ${pub.serviceId === x.id ? "selected" : ""}" data-action="pub-service" data-id="${x.id}">
-          <span><b>${esc(x.name)}</b><br><span class="muted small">⏱ ${x.durationMin >= 60 ? (x.durationMin / 60) + "h" : x.durationMin + "min"}</span></span>
+          <span class="service-ico">${svcIco[x.id] || "✨"}</span>
+          <span class="service-info"><b>${esc(x.name)}</b><span class="muted small">⏱ ${x.durationMin >= 60 ? (x.durationMin / 60) + "h" : x.durationMin + "min"}</span></span>
           <span class="price">${money(x.price)}</span>
         </button>`).join("")}
     </div>
-    <h2>2. Escolha o dia</h2>
+    <h2 class="step-title"><span class="step-num">2</span>Escolha o dia</h2>
     <div class="days">
       ${days.map(d => { const di = iso(d); const closed = !s.openDays.includes(d.getDay()) || (s.blocked || []).some(b => b.date === di);
         return `<button class="day ${pub.date === di ? "selected" : ""} ${closed ? "closed" : ""}" data-action="pub-day" data-id="${di}">
           <span class="small">${dow[d.getDay()]}</span><b>${String(d.getDate()).padStart(2, "0")}</b><span class="small">${String(d.getMonth() + 1).padStart(2, "0")}</span></button>`; }).join("")}
     </div>
-    <h2>3. Horário de entrada</h2>
+    <h2 class="step-title"><span class="step-num">3</span>Horário de entrada</h2>
     ${day.closed ? `<div class="card empty">${esc(day.reason)}</div>` : `
     <div class="slots">
       ${day.slots.map(sl => `<button class="slot ${pub.time === sl.time ? "selected" : ""}" ${sl.free ? "" : "disabled"}
         data-action="pub-time" data-id="${sl.time}">${sl.time}<small>${sl.free ? (sl.remaining === 1 ? "1 vaga" : sl.remaining + " vagas") : esc(sl.reason)}</small></button>`).join("")}
     </div>`}
-    <h2>4. Seus dados</h2>
-    <div class="card">
+    <h2 class="step-title"><span class="step-num">4</span>Seus dados</h2>
+    <div class="card booking-card">
       <label>Nome</label><input id="bk-name" autocomplete="name" placeholder="Seu nome">
       <label>WhatsApp</label><input id="bk-whats" inputmode="tel" autocomplete="tel" placeholder="(84) 99999-9999">
       <label>Carro</label><input id="bk-vehicle" placeholder="Ex.: VW Polo">
       <label>Placa</label><input id="bk-plate" placeholder="ABC1D23" style="text-transform:uppercase">
-      <p style="margin-top:16px"><button class="btn block" data-action="pub-submit">Solicitar agendamento</button></p>
+      <p style="margin-top:16px"><button class="btn btn-neon block btn-submit" data-action="pub-submit">Solicitar agendamento</button></p>
       <p class="small muted" style="margin-top:10px">A solicitação cai para a loja confirmar. Você recebe a confirmação pelo WhatsApp.</p>
     </div>
-    <p class="empty"><button class="btn ghost small" data-action="go-login">Área da loja (Raian / Ruan)</button></p>
+    <div class="public-footer">
+      <span class="footer-line"></span>
+      <button class="btn btn-outline-neon small" data-action="go-login">Área da loja (Raian / Ruan)</button>
+      <p class="small muted">${esc(s.name)} · ${esc(s.subtitle)}</p>
+    </div>
   </div>`;
 }
 async function submitBooking() {
@@ -662,7 +670,7 @@ const VIEWS = {
     return `<h1>👥 Clientes</h1>
     <p style="margin:12px 0"><input id="cli-search" placeholder="Buscar nome, carro ou placa…" data-input="cli-search"></p>
     <div id="cli-list">${clientList("")}</div>
-    <h2>Novo cliente</h2><div class="card">
+    <h2>Novo cliente</h2><div class="card booking-card">
       <label>Nome</label><input id="nc-name"><label>WhatsApp</label><input id="nc-whats" inputmode="tel">
       <label>Carro</label><input id="nc-vehicle"><label>Placa</label><input id="nc-plate" style="text-transform:uppercase">
       <p style="margin-top:14px"><button class="btn block" data-action="add-client">Cadastrar</button></p></div>`;
@@ -746,7 +754,7 @@ const VIEWS = {
         <button class="btn small grow" data-action="save-service" data-id="${sv.id}">Salvar</button>
         <button class="btn ghost small" data-action="toggle-service" data-id="${sv.id}">${sv.active ? "Ocultar" : "Mostrar"}</button></div>` : ""}
     </div>`).join("")}
-    ${isOwner() ? `<h2>Novo serviço</h2><div class="card">
+    ${isOwner() ? `<h2>Novo serviço</h2><div class="card booking-card">
       <label>Nome</label><input id="ns-name"><label>Preço (R$)</label><input id="ns-price" inputmode="decimal">
       <label>Duração (min)</label><input id="ns-dur" inputmode="numeric" value="60">
       <p style="margin-top:14px"><button class="btn block" data-action="add-service">Adicionar</button></p></div>
@@ -759,7 +767,7 @@ const VIEWS = {
     if (!isOwner()) return `<div class="card empty">Só o dono acessa as configurações.</div>`;
     const s = state.settings;
     const dow = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-    return `<h1>⚙️ Configurações da loja</h1><div class="card">
+    return `<h1>⚙️ Configurações da loja</h1><div class="card booking-card">
       <label>Nome</label><input id="cf-name" value="${esc(s.name)}">
       <label>WhatsApp da loja</label><input id="cf-whats" inputmode="tel" value="${esc(s.whatsapp)}">
       <label>Endereço</label><input id="cf-address" value="${esc(s.address)}">
