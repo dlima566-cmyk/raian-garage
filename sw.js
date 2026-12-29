@@ -1,5 +1,5 @@
 // Service worker simples: cache do app shell (não guarda dados do Supabase).
-const CACHE = "raian-garage-v2";
+const CACHE = "raian-garage-v3";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js",
   "manifest.webmanifest", "assets/logo.svg", "assets/icon-192.svg", "assets/icon-512.svg"];
 self.addEventListener("install", e => {

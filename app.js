@@ -329,7 +329,14 @@ async function doLogin() {
     sessionStorage.setItem("rg-demo-user", u);
   } else {
     const { data, error } = await sb.auth.signInWithPassword({ email: u, password: p });
-    if (error) return toast("E-mail ou senha incorretos.");
+    if (error) {
+      const code = error.code || error.status || "";
+      const detail = code ? ` (${code})` : "";
+      const credentialError = code === "invalid_credentials" || /invalid login credentials/i.test(error.message || "");
+      return toast(credentialError
+        ? "E-mail ou senha incorretos." + detail
+        : "Não foi possível entrar: " + (error.message || "erro desconhecido") + detail);
+    }
     const { data: prof } = await sb.from("profiles").select("*").eq("id", data.user.id).single();
     if (!prof) { await sb.auth.signOut(); return toast("Usuário sem perfil. Peça ao dono para cadastrar."); }
     user = { name: prof.name, role: prof.role, email: u };
