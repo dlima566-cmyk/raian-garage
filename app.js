@@ -175,7 +175,27 @@ const RG = (() => {
     return { ok: true };
   }
 
-  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest };
+  // Validade/renovação (shop/license): sem documento ou data inválida => ativo
+  // sem aviso (não travar por falta de configuração). Vence no fim do dia de
+  // expiresAt (fuso local); faltando ≤7 dias avisa; vencido tem 5 dias de
+  // carência (funciona com banner forte) e só depois bloqueia a área interna.
+  function licenseStatus(license, now = new Date()) {
+    const raw = license && license.expiresAt;
+    if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(String(raw)))
+      return { status: "ativo", daysLeft: null, expiresAt: null };
+    const [y, m, d] = String(raw).split("-").map(Number);
+    const exp = new Date(y, m - 1, d);
+    if (exp.getFullYear() !== y || exp.getMonth() !== m - 1 || exp.getDate() !== d)
+      return { status: "ativo", daysLeft: null, expiresAt: null };
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const daysLeft = Math.round((exp - today) / 86400000);
+    if (daysLeft < -5) return { status: "vencido", daysLeft, expiresAt: String(raw) };
+    if (daysLeft < 0) return { status: "carencia", daysLeft, graceLeft: 5 + daysLeft, expiresAt: String(raw) };
+    if (daysLeft <= 7) return { status: "aviso", daysLeft, expiresAt: String(raw) };
+    return { status: "ativo", daysLeft, expiresAt: String(raw) };
+  }
+
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RG;
@@ -186,6 +206,7 @@ const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats
 const CFG = window.RAIAN_CONFIG || {};
 let FB_ON = false, fb = null; // ligado no init, só se config.js estiver preenchido
 let publicError = false;      // vitrine não carregou do Firebase => plano B WhatsApp
+let license = null;           // shop/license (validade); null = sem doc => ativo
 const fbConfigured = () => {
   const c = CFG.firebaseConfig || {};
   return !!(c.apiKey && c.projectId && !/COLE|SEU[-_]/i.test(c.apiKey + c.projectId));
@@ -418,8 +439,17 @@ async function doLogin() {
     if (!prof) { await fb.authM.signOut(fb.auth); return toast("Usuário sem perfil. Peça ao dono para cadastrar."); }
     user = { name: prof.name, role: prof.role, email: u };
   }
+  await loadLicense();
   await loadInternal(); view = "app"; tab = "inicio"; renderApp();
-  toast("Bem-vindo, " + user.name + "!");
+  if (RG.licenseStatus(license).status !== "vencido") toast("Bem-vindo, " + user.name + "!");
+}
+async function loadLicense() {
+  license = null;
+  if (!FB_ON) return;
+  try {
+    const snap = await fb.fsM.getDoc(fb.fsM.doc(fb.db, "shop", "license"));
+    if (snap.exists()) license = snap.data();
+  } catch (e) { /* sem leitura => trata como ativo, não trava a loja */ }
 }
 async function loadProfile(fbUser) {
   try {
@@ -429,7 +459,7 @@ async function loadProfile(fbUser) {
 }
 async function doLogout() {
   if (FB_ON) await fb.authM.signOut(fb.auth); else sessionStorage.removeItem("rg-demo-user");
-  user = null; view = "public"; await loadPublic(); renderPublic();
+  user = null; license = null; view = "public"; await loadPublic(); renderPublic();
 }
 
 // ----- área interna -----
@@ -440,9 +470,24 @@ const TABS = [
   ["config", "⚙️", "Config"]
 ];
 function renderApp() {
+  const lic = RG.licenseStatus(license);
+  if (lic.status === "vencido") {
+    appEl().innerHTML = `
+    <div class="wrap" style="max-width:440px">
+      <div class="hero"><img src="assets/logo.svg" alt="Raian Garage"><h1>Assinatura vencida</h1></div>
+      <div class="card" style="text-align:center">
+        <p>A validade do sistema venceu em <b>${fmtDate(lic.expiresAt)}</b>.</p>
+        <p style="margin-top:10px">Fale com o <b>David</b> para renovar e voltar a usar a área da loja. O agendamento dos clientes continua funcionando normalmente.</p>
+        <p style="margin-top:16px"><button class="btn ghost block" data-action="logout">Sair</button></p>
+      </div>
+    </div>`;
+    return;
+  }
   const pending = state.bookings.filter(b => b.status === "pendente").length;
   appEl().innerHTML = `
   ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho</div>`}
+  ${lic.status === "aviso" ? `<div class="license-banner">⏳ Renovação do sistema em ${lic.daysLeft} dia(s) — fale com o David para renovar.</div>` : ""}
+  ${lic.status === "carencia" ? `<div class="license-banner strong">⚠️ Assinatura vencida — período de carência: ${lic.graceLeft} dia(s) restante(s). Renove com o David.</div>` : ""}
   <header class="topbar">
     <img src="assets/logo.svg" alt="">
     <div class="grow"><b>Raian Garage</b><br><span class="small muted">${esc(user.name)} · ${user.role === "dono" ? "Dono" : "Funcionário/Sócio"}</span></div>
@@ -1016,6 +1061,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal()
     if (fbUser) {
       const prof = await loadProfile(fbUser);
       if (prof) { user = { name: prof.name, role: prof.role, email: fbUser.email };
+        await loadLicense();
         await loadInternal(); view = "app"; return renderApp(); }
     }
   } else {

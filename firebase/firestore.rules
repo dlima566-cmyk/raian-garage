@@ -23,6 +23,13 @@ service cloud.firestore {
       allow write: if hasProfile();
     }
 
+    // Validade/renovação: equipe lê; NINGUÉM escreve pelo app — só o David
+    // pelo console do Firebase (que ignora estas regras).
+    match /shop/license {
+      allow read: if hasProfile();
+      allow write: if false;
+    }
+
     // Estado operacional completo da loja (clientes, ordens, financeiro).
     match /shop/state {
       allow read, write: if hasProfile();

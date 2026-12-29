@@ -82,5 +82,30 @@ ok("vitrine com ocupação anonimizada e contato da loja",
   pubDoc.bookings.length === 2 && pubDoc.settings.whatsapp === st3.settings.whatsapp &&
   pubDoc.services.length === 5 && !("goals" in pubDoc.settings));
 
+// validade/renovação (shop/license)
+const licNow = new Date(2026, 11, 29, 12, 0); // 29/12/2026 local
+ok("licença longe = ativo sem aviso",
+  RG.licenseStatus({ expiresAt: "2027-01-28", plan: "mensal" }, licNow).status === "ativo" &&
+  RG.licenseStatus({ expiresAt: "2027-01-28" }, licNow).daysLeft === 30);
+ok("licença faltando 7 dias = aviso",
+  RG.licenseStatus({ expiresAt: "2027-01-05" }, licNow).status === "aviso" &&
+  RG.licenseStatus({ expiresAt: "2027-01-05" }, licNow).daysLeft === 7);
+ok("licença vence hoje = aviso (ainda vale o dia)",
+  RG.licenseStatus({ expiresAt: "2026-12-29" }, licNow).status === "aviso" &&
+  RG.licenseStatus({ expiresAt: "2026-12-29" }, licNow).daysLeft === 0);
+ok("licença vencida ontem = carência com 4 dias restantes",
+  RG.licenseStatus({ expiresAt: "2026-12-28" }, licNow).status === "carencia" &&
+  RG.licenseStatus({ expiresAt: "2026-12-28" }, licNow).graceLeft === 4);
+ok("licença vencida há 5 dias = último dia de carência",
+  RG.licenseStatus({ expiresAt: "2026-12-24" }, licNow).status === "carencia" &&
+  RG.licenseStatus({ expiresAt: "2026-12-24" }, licNow).graceLeft === 0);
+ok("licença vencida há 6 dias = bloqueado",
+  RG.licenseStatus({ expiresAt: "2026-12-23" }, licNow).status === "vencido");
+ok("sem documento de licença = ativo sem aviso",
+  RG.licenseStatus(null, licNow).status === "ativo" &&
+  RG.licenseStatus(undefined, licNow).daysLeft === null &&
+  RG.licenseStatus({}, licNow).status === "ativo" &&
+  RG.licenseStatus({ expiresAt: "data-errada" }, licNow).status === "ativo");
+
 console.log(`\n${pass} passaram, ${fail} falharam`);
 process.exit(fail ? 1 : 0);
