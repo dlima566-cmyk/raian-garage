@@ -310,7 +310,11 @@ function renderLogin() {
     <div class="card">
       <label>${SUPA_ON ? "E-mail" : "Usuário"}</label>
       <input id="li-user" autocomplete="username" placeholder="${SUPA_ON ? "raian@exemplo.com" : "raian ou ruan"}">
-      <label>Senha</label><input id="li-pass" type="password" autocomplete="current-password">
+      <label>Senha</label>
+      <div class="pass-wrap">
+        <input id="li-pass" type="password" autocomplete="current-password">
+        <button type="button" class="pass-eye" data-action="toggle-pass" aria-label="Mostrar senha" title="Mostrar senha">👁️</button>
+      </div>
       <p style="margin-top:16px"><button class="btn block" data-action="do-login">Entrar</button></p>
       <p style="margin-top:10px"><button class="btn ghost block" data-action="go-public">← Voltar para agendamento</button></p>
     </div>
@@ -718,6 +722,16 @@ document.addEventListener("click", async e => {
   if (a === "pub-submit") return submitBooking();
   if (a === "go-login") { view = "login"; return renderLogin(); }
   if (a === "go-public") { view = "public"; await loadPublic(); return renderPublic(); }
+  if (a === "toggle-pass") {
+    const inp = $("#li-pass"); if (!inp) return;
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    el.textContent = show ? "🙈" : "👁️";
+    el.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
+    el.title = show ? "Ocultar senha" : "Mostrar senha";
+    inp.focus();
+    return;
+  }
   if (a === "do-login") return doLogin();
   if (a === "logout") return doLogout();
   if (a === "tab") { tab = id; return renderApp(); }
