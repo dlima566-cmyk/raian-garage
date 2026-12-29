@@ -1,7 +1,7 @@
 const { JSDOM, requestInterceptor } = require("jsdom");
 // Força MODO DEMONSTRAÇÃO no teste, mesmo com config.js real preenchido
 const demoConfig = requestInterceptor(async (request) => {
-  if (request.url.endsWith("/config.js")) {
+  if (request.url.includes("/config.js")) {
     return new Response('window.RAIAN_CONFIG = { supabaseUrl: "", supabaseAnonKey: "" };', {
       headers: { "Content-Type": "text/javascript" }
     });
