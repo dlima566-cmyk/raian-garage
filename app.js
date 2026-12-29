@@ -246,6 +246,41 @@ function modal(html) {
 }
 function closeModal() { $("#modal-root").innerHTML = ""; }
 const svcById = id => state.services.find(s => s.id === id);
+// ----- instalar app (PWA) -----
+let deferredInstallPrompt = null;
+const isStandaloneApp = () => {
+  try {
+    return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  } catch (e) { return false; }
+};
+const installBtnHtml = (cls = "btn ghost small") => isStandaloneApp() ? "" :
+  `<button class="${cls}" data-action="install-app">📲 Instalar app</button>`;
+window.addEventListener("beforeinstallprompt", e => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+});
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  toast("Raian Garage instalado 📲");
+  if (view === "public") renderPublic();
+  else if (view === "login") renderLogin();
+  else if (view === "app" && state) renderApp();
+});
+async function installApp() {
+  if (deferredInstallPrompt) {
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    promptEvent.prompt();
+    const choice = await promptEvent.userChoice.catch(() => null);
+    if (choice && choice.outcome === "accepted") return;
+  }
+  modal(`<h2>📲 Instalar o app</h2>
+    <p style="margin:12px 0"><b>Android (Chrome):</b> toque no menu <b>⋮</b> do navegador e escolha <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p>
+    <p style="margin:12px 0"><b>iPhone (Safari):</b> toque em <b>Compartilhar</b> e escolha <b>Adicionar à Tela de Início</b>.</p>
+    <p class="small muted">Se o atalho já estiver na tela inicial, o app já está instalado.</p>
+    <p style="margin-top:14px"><button class="btn ghost block" data-action="modal-close">Fechar</button></p>`);
+}
+
 const isOwner = () => user && user.role === "dono";
 
 // ----- persistência -----
@@ -325,7 +360,7 @@ function renderPublic() {
       <p class="muted">${esc(s.subtitle)}</p>
       <p class="small" style="margin-top:8px">🕖 Sábado e domingo, ${esc(s.open)} às ${esc(s.close)} (almoço ${esc(s.lunchStart)}–${esc(s.lunchEnd)})<br>
       📍 ${esc(s.address)}${s.cnpj ? `<br>CNPJ ${esc(s.cnpj)}` : ""}</p>
-      <p style="margin-top:12px"><a class="btn ghost small" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Vim pelo link da Raian Garage.")}">💬 WhatsApp ${esc(fmtWhats(s.whatsapp))}</a></p>
+      <p style="margin-top:12px"><a class="btn ghost small" target="_blank" rel="noopener" href="${waLink(s.whatsapp, "Olá! Vim pelo link da Raian Garage.")}">💬 WhatsApp ${esc(fmtWhats(s.whatsapp))}</a> ${installBtnHtml()}</p>
     </div>
     ${publicError ? `<div class="card" style="border-color:var(--orange)">
       <b>⚠️ Agendamento online instável no momento.</b>
@@ -414,6 +449,7 @@ function renderLogin() {
       </div>
       <p style="margin-top:16px"><button class="btn block" data-action="do-login">Entrar</button></p>
       <p style="margin-top:10px"><button class="btn ghost block" data-action="go-public">← Voltar para agendamento</button></p>
+      ${isStandaloneApp() ? "" : `<p style="margin-top:10px">${installBtnHtml("btn ghost block")}</p>`}
     </div>
   </div>`;
 }
@@ -492,6 +528,7 @@ function renderApp() {
     <img src="assets/logo.svg" alt="">
     <div class="grow"><b>Raian Garage</b><br><span class="small muted">${esc(user.name)} · ${user.role === "dono" ? "Dono" : "Funcionário/Sócio"}</span></div>
     ${pending ? `<span class="badge orange">${pending} solicitação(ões)</span>` : ""}
+    ${installBtnHtml()}
     <button class="btn ghost small" data-action="logout">Sair</button>
   </header>
   <main class="wrap">${VIEWS[tab]()}</main>
@@ -892,6 +929,7 @@ document.addEventListener("click", async e => {
     inp.focus();
     return;
   }
+  if (a === "install-app") return installApp();
   if (a === "do-login") return doLogin();
   if (a === "logout") return doLogout();
   if (a === "tab") { tab = id; return renderApp(); }

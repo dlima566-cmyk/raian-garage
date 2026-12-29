@@ -25,6 +25,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("banner de demonstração visível", txt().includes("MODO DEMONSTRAÇÃO"));
   ok("aviso tabela em atualização", txt().includes("Tabela de preços em atualização"));
   ok("sem CNPJ na vitrine", !txt().includes("CNPJ"));
+  ok("botão Instalar app na vitrine", !!d.querySelector('[data-action="install-app"]'));
+  await click('[data-action="install-app"]');
+  ok("instalar sem prompt mostra instruções", txt().includes("Adicionar à tela inicial") && txt().includes("Adicionar à Tela de Início"));
+  await click('[data-action="modal-close"]');
 
   // solicitar agendamento: primeiro horário livre
   const freeSlot = d.querySelector(".slot:not([disabled])");

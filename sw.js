@@ -1,7 +1,7 @@
 // Service worker simples: cache do app shell (não guarda dados do Firebase).
-const CACHE = "raian-garage-v7";
-const SHELL = ["./", "index.html", "styles.css?v=7", "app.js?v=7", "config.js?v=7",
-  "manifest.webmanifest", "assets/logo.svg", "assets/icon-192.svg", "assets/icon-512.svg"];
+const CACHE = "raian-garage-v8";
+const SHELL = ["./", "index.html", "styles.css?v=8", "app.js?v=8", "config.js?v=8",
+  "manifest.webmanifest", "assets/logo.svg", "assets/icon-192.png", "assets/icon-512.png", "assets/icon-192.svg", "assets/icon-512.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
