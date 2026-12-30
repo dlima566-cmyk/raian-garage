@@ -568,7 +568,8 @@ function renderApp() {
   <nav class="bottomnav">
     <button class="${tab === "inicio" ? "active" : ""}" data-action="tab" data-id="inicio"><span class="ico">🏠</span>Início</button>
     <button class="${tab === "patio" ? "active" : ""}" data-action="tab" data-id="patio"><span class="ico">🚗</span>Pátio</button>
-    <button class="nav-plus" data-action="new-order" aria-label="Nova ordem">+</button>
+    <span class="nav-plus-space" aria-hidden="true"></span>
+    <button class="nav-plus" data-action="new-order" aria-label="Nova ordem"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v16M4 12h16"/></svg></button>
     <button class="${tab === "ordens" ? "active" : ""}" data-action="tab" data-id="ordens"><span class="ico">🧾</span>OS</button>
     <button class="${tab === "agenda" ? "active" : ""}" data-action="tab" data-id="agenda"><span class="ico">📅</span>Agenda</button>
     <button class="${["inicio","patio","ordens","agenda"].includes(tab) ? "" : "active"}" data-action="mais"><span class="ico">•••</span>Mais</button>
