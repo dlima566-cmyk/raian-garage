@@ -132,5 +132,20 @@ ok("painel contadores 1/2/1/1", cnt.parafazer === 1 && cnt.servico === 2 && cnt.
 ok("painel agendamentos de hoje sem cancelada, ordenados",
   RG.dashboardStats(st4, "hoje", licNow).todayOrders.map(o => o.time).join() === "07:00,07:30,08:00,09:00");
 
+// descrição dos serviços: padrão, fallback p/ estado antigo e vazia respeitada
+ok("seed com descrições padrão", st2.services.every(x => x.description && x.description.length > 10));
+const semDesc = { id: "cera", name: "Cera na pintura" };
+ok("serviço antigo sem description usa padrão",
+  RG.serviceDescription(semDesc) === "Cera protetora que devolve o brilho e protege a pintura.");
+ok("descrição salva vazia é respeitada", RG.serviceDescription({ id: "cera", description: "" }) === "");
+ok("descrição editada prevalece", RG.serviceDescription({ id: "cera", description: "Nova." }) === "Nova.");
+const st5 = RG.seedState(now);
+delete st5.services[0].description; // simula estado já salvo no Firestore
+st5.services[1].description = "Descrição editada pelo dono.";
+const pub5 = RG.publicShopData(st5);
+ok("shop/public inclui description com fallback",
+  pub5.services[0].description === "Lavagem externa completa com secagem e pretinho nos pneus." &&
+  pub5.services[1].description === "Descrição editada pelo dono.");
+
 console.log(`\n${pass} passaram, ${fail} falharam`);
 process.exit(fail ? 1 : 0);

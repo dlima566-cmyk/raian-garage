@@ -22,6 +22,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const click = async (sel) => { const el = d.querySelector(sel); if (!el) throw new Error("não achou " + sel); el.click(); await sleep(250); };
 
   ok("vitrine abre com logo/serviços/horário", txt().includes("Lavagem básica") && txt().includes("Sábado e domingo"));
+  ok("vitrine mostra descrição dos serviços",
+    txt().includes("Lavagem externa completa com secagem e pretinho nos pneus.") &&
+    txt().includes("Higienização completa de bancos, carpetes, teto e painel."));
   ok("banner de demonstração visível", txt().includes("MODO DEMONSTRAÇÃO"));
   ok("aviso tabela em atualização", txt().includes("Tabela de preços em atualização"));
   ok("sem CNPJ na vitrine", !txt().includes("CNPJ"));
@@ -108,6 +111,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("Raian dono com aba Config", !!d.querySelector('[data-action="tab"][data-id="config"]'));
   await click('[data-action="tab"][data-id="config"]');
   ok("config com horários/vagas e limpar exemplos", txt().includes("Horários e vagas") && txt().includes("Limpar dados de exemplo"));
+
+  // editar descrição do serviço reflete na vitrine
+  await click('[data-action="mais"]');
+  await click('[data-action="tab"][data-id="servicos"]');
+  ok("tela de serviços com textarea de descrição",
+    !!d.querySelector("#svc-desc-lav-basica") &&
+    d.querySelector("#svc-desc-lav-basica").value.includes("pretinho nos pneus"));
+  d.querySelector("#svc-desc-lav-basica").value = "Descrição editada no teste.";
+  await click('[data-action="save-service"][data-id="lav-basica"]');
+  await click('[data-action="logout"]');
+  ok("vitrine mostra descrição editada", txt().includes("Descrição editada no teste.") &&
+    !txt().includes("Lavagem externa completa com secagem"));
 
   console.log(`\n${pass} passaram, ${fail} falharam`);
   process.exit(fail ? 1 : 0);

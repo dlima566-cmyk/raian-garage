@@ -23,13 +23,25 @@ const RG = (() => {
       goals: { daily: 400, monthly: 6000 }, priceNotice: true
     };
   }
+  // Descrições padrão dos serviços atuais. Serviço salvo antigo (sem o campo
+  // description) usa o padrão; descrição salva vazia ("") é respeitada.
+  const DEFAULT_DESCRIPTIONS = {
+    "lav-basica": "Lavagem externa completa com secagem e pretinho nos pneus.",
+    "lav-premium": "Lavagem detalhada por dentro e por fora, com acabamento caprichado.",
+    "cera": "Cera protetora que devolve o brilho e protege a pintura.",
+    "plasticos": "Revitaliza e protege plásticos e borrachas contra o sol.",
+    "interna": "Higienização completa de bancos, carpetes, teto e painel."
+  };
+  const serviceDescription = svc => !svc ? ""
+    : (svc.description === null || svc.description === undefined
+        ? (DEFAULT_DESCRIPTIONS[svc.id] || "") : String(svc.description));
   function seedServices() {
     return [
-      { id: "lav-basica", name: "Lavagem básica", price: 50, durationMin: 60, active: true, commission: null },
-      { id: "lav-premium", name: "Lavagem premium", price: 90, durationMin: 120, active: true, commission: null },
-      { id: "cera", name: "Cera na pintura", price: 120, durationMin: 120, active: true, commission: null },
-      { id: "plasticos", name: "Proteção dos plásticos", price: 80, durationMin: 60, active: true, commission: null },
-      { id: "interna", name: "Limpeza interna completa", price: 180, durationMin: 180, active: true, commission: null }
+      { id: "lav-basica", name: "Lavagem básica", description: DEFAULT_DESCRIPTIONS["lav-basica"], price: 50, durationMin: 60, active: true, commission: null },
+      { id: "lav-premium", name: "Lavagem premium", description: DEFAULT_DESCRIPTIONS["lav-premium"], price: 90, durationMin: 120, active: true, commission: null },
+      { id: "cera", name: "Cera na pintura", description: DEFAULT_DESCRIPTIONS["cera"], price: 120, durationMin: 120, active: true, commission: null },
+      { id: "plasticos", name: "Proteção dos plásticos", description: DEFAULT_DESCRIPTIONS["plasticos"], price: 80, durationMin: 60, active: true, commission: null },
+      { id: "interna", name: "Limpeza interna completa", description: DEFAULT_DESCRIPTIONS["interna"], price: 180, durationMin: 180, active: true, commission: null }
     ];
   }
   function nextOpenDay(settings, from) {
@@ -145,7 +157,7 @@ const RG = (() => {
       blocked: s.blocked || [], priceNotice: !!s.priceNotice };
     return {
       settings,
-      services: (state.services || []).map(x => ({ id: x.id, name: x.name, price: x.price, durationMin: x.durationMin, active: !!x.active })),
+      services: (state.services || []).map(x => ({ id: x.id, name: x.name, description: serviceDescription(x), price: x.price, durationMin: x.durationMin, active: !!x.active })),
       bookings: (state.bookings || []).filter(b => b.status === "confirmada")
         .map(b => ({ date: b.date, time: b.time, serviceId: b.serviceId, status: "confirmada" })),
       orders: (state.orders || []).filter(o => !["entregue", "cancelada"].includes(o.status))
@@ -217,14 +229,14 @@ const RG = (() => {
     return { revenue, counts, todayOrders };
   }
 
-  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, dashboardStats };
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, serviceDescription, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, dashboardStats };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RG;
 
 // ---------- app (navegador) ----------
 if (typeof window !== "undefined" && typeof document !== "undefined") {
-const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso } = RG;
+const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, serviceDescription } = RG;
 const CFG = window.RAIAN_CONFIG || {};
 let FB_ON = false, fb = null; // ligado no init, só se config.js estiver preenchido
 let publicError = false;      // vitrine não carregou do Firebase => plano B WhatsApp
@@ -401,7 +413,7 @@ function renderPublic() {
       ${state.services.filter(x => x.active).map(x => `
         <button class="service-card ${pub.serviceId === x.id ? "selected" : ""}" data-action="pub-service" data-id="${x.id}">
           <span class="service-ico">${svcIco[x.id] || "✨"}</span>
-          <span class="service-info"><b>${esc(x.name)}</b><span class="muted small">⏱ ${x.durationMin >= 60 ? (x.durationMin / 60) + "h" : x.durationMin + "min"}</span></span>
+          <span class="service-info"><b>${esc(x.name)}</b>${serviceDescription(x) ? `<span class="service-desc">${esc(serviceDescription(x))}</span>` : ""}<span class="muted small">⏱ ${x.durationMin >= 60 ? (x.durationMin / 60) + "h" : x.durationMin + "min"}</span></span>
           <span class="price">${money(x.price)}</span>
         </button>`).join("")}
     </div>
@@ -750,12 +762,16 @@ const VIEWS = {
         <div><label>Duração (min)</label><input id="svc-dur-${sv.id}" inputmode="numeric" value="${sv.durationMin}"></div>
         <div><label>Comissão % (vazio = geral)</label><input id="svc-com-${sv.id}" inputmode="decimal" value="${sv.commission ?? ""}"></div>
         <div><label>Nome</label><input id="svc-name-${sv.id}" value="${esc(sv.name)}"></div></div>
+      <label>Descrição (aparece na vitrine)</label>
+      <textarea id="svc-desc-${sv.id}" rows="2" maxlength="160" placeholder="Breve descrição do serviço">${esc(serviceDescription(sv))}</textarea>
       <div class="row" style="margin-top:12px">
         <button class="btn small grow" data-action="save-service" data-id="${sv.id}">Salvar</button>
         <button class="btn ghost small" data-action="toggle-service" data-id="${sv.id}">${sv.active ? "Ocultar" : "Mostrar"}</button></div>` : ""}
     </div>`).join("")}
     ${isOwner() ? `<h2>Novo serviço</h2><div class="card booking-card">
-      <label>Nome</label><input id="ns-name"><label>Preço (R$)</label><input id="ns-price" inputmode="decimal">
+      <label>Nome</label><input id="ns-name">
+      <label>Descrição (opcional, aparece na vitrine)</label><textarea id="ns-desc" rows="2" maxlength="160" placeholder="Breve descrição do serviço"></textarea>
+      <label>Preço (R$)</label><input id="ns-price" inputmode="decimal">
       <label>Duração (min)</label><input id="ns-dur" inputmode="numeric" value="60">
       <p style="margin-top:14px"><button class="btn block" data-action="add-service">Adicionar</button></p></div>
     <div class="card"><label>Comissão geral de reserva (%)</label>
@@ -1120,6 +1136,7 @@ document.addEventListener("click", async e => {
   if (a === "save-service") {
     const sv = svcById(id);
     sv.name = $("#svc-name-" + id).value.trim() || sv.name;
+    sv.description = $("#svc-desc-" + id).value.trim();
     sv.price = Number($("#svc-price-" + id).value.replace(",", ".")) || sv.price;
     sv.durationMin = Number($("#svc-dur-" + id).value) || sv.durationMin;
     const com = $("#svc-com-" + id).value.trim();
@@ -1129,7 +1146,7 @@ document.addEventListener("click", async e => {
   if (a === "toggle-service") { const sv = svcById(id); sv.active = !sv.active; await save(); renderApp(); return; }
   if (a === "add-service") {
     const name = $("#ns-name").value.trim(); if (!name) return toast("Informe o nome do serviço.");
-    state.services.push({ id: uid(), name, price: Number($("#ns-price").value.replace(",", ".")) || 0,
+    state.services.push({ id: uid(), name, description: $("#ns-desc").value.trim(), price: Number($("#ns-price").value.replace(",", ".")) || 0,
       durationMin: Number($("#ns-dur").value) || 60, active: true, commission: null });
     await save(); renderApp(); toast("Serviço adicionado ✅"); return;
   }
