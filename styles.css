@@ -101,7 +101,9 @@ h1{font-size:1.35rem} h2{font-size:1.1rem;margin:18px 0 10px} h3{font-size:1rem}
   border-bottom:1px solid var(--line);padding:10px 14px;display:flex;align-items:center;gap:12px}
 .topbar img{width:42px;height:42px;border-radius:10px;object-fit:cover}
 .bottomnav{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(8,8,8,.97);border-top:1px solid rgba(255,122,24,.35);
-  display:grid;grid-template-columns:repeat(6,1fr);align-items:end;
+  /* colunas assimétricas: centro da coluna do + (3ª) = 21+21+8 = 50% da barra,
+     alinhado com a barrinha de gestos do Android (centro exato da tela) */
+  display:grid;grid-template-columns:21fr 21fr 16fr 14fr 14fr 14fr;align-items:end;
   padding:2px 2px calc(4px + env(safe-area-inset-bottom))}
 .bottomnav button{background:none;border:none;color:var(--muted);min-width:0}
 .bottomnav .nav-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
@@ -112,10 +114,8 @@ h1{font-size:1.35rem} h2{font-size:1.1rem;margin:18px 0 10px} h3{font-size:1rem}
 .bottomnav .nav-item.active{color:var(--neon);font-weight:800;text-shadow:0 0 12px rgba(255,122,24,.8)}
 .bottomnav .nav-item.active::before{content:"";position:absolute;top:-3px;left:50%;transform:translateX(-50%);
   width:26px;height:3px;border-radius:99px;background:var(--neon);box-shadow:0 0 10px rgba(255,122,24,.9)}
-/* ajuste óptico pedido pelo David: +, OS e Agenda 6px pra direita */
-.bottomnav>:nth-child(4),.bottomnav>:nth-child(5){transform:translateX(6px)}
 .bottomnav .nav-plus{justify-self:center;align-self:end;width:54px;height:54px;padding:0;border-radius:50%;
-  display:flex;align-items:center;justify-content:center;transform:translate(6px,-12px);margin-bottom:-12px;
+  display:flex;align-items:center;justify-content:center;transform:translateY(-12px);margin-bottom:-12px;
   background:linear-gradient(135deg,var(--neon),var(--orange2));color:#111;
   box-shadow:var(--glow);border:3px solid #050505}
 .bottomnav .nav-plus svg{display:block;width:26px;height:26px;fill:none;stroke:currentColor;
