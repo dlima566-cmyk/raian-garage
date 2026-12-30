@@ -566,13 +566,12 @@ function renderApp() {
   </header>
   <main class="wrap">${VIEWS[tab]()}</main>
   <nav class="bottomnav">
-    <button class="${tab === "inicio" ? "active" : ""}" data-action="tab" data-id="inicio"><span class="ico">🏠</span>Início</button>
-    <button class="${tab === "patio" ? "active" : ""}" data-action="tab" data-id="patio"><span class="ico">🚗</span>Pátio</button>
-    <span class="nav-plus-space" aria-hidden="true"></span>
+    <button class="nav-item ${tab === "inicio" ? "active" : ""}" data-action="tab" data-id="inicio"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg></span><span class="nav-label">Início</span></button>
+    <button class="nav-item ${tab === "patio" ? "active" : ""}" data-action="tab" data-id="patio"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 16.5v-3.2l1.7-4.6A2 2 0 0 1 7.6 7.4h8.8a2 2 0 0 1 1.9 1.3L20 13.3v3.2"/><path d="M4 16.5h16"/><circle cx="7.2" cy="16.5" r="1.7"/><circle cx="16.8" cy="16.5" r="1.7"/><path d="M5.7 12.8h12.6"/></svg></span><span class="nav-label">Pátio</span></button>
     <button class="nav-plus" data-action="new-order" aria-label="Nova ordem"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v16M4 12h16"/></svg></button>
-    <button class="${tab === "ordens" ? "active" : ""}" data-action="tab" data-id="ordens"><span class="ico">🧾</span>OS</button>
-    <button class="${tab === "agenda" ? "active" : ""}" data-action="tab" data-id="agenda"><span class="ico">📅</span>Agenda</button>
-    <button class="${["inicio","patio","ordens","agenda"].includes(tab) ? "" : "active"}" data-action="mais"><span class="ico">•••</span>Mais</button>
+    <button class="nav-item ${tab === "ordens" ? "active" : ""}" data-action="tab" data-id="ordens"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5.5" y="4" width="13" height="17" rx="2"/><path d="M9 4.5h6"/><path d="M9 10h6M9 14h6M9 18h3.5"/></svg></span><span class="nav-label">OS</span></button>
+    <button class="nav-item ${tab === "agenda" ? "active" : ""}" data-action="tab" data-id="agenda"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></span><span class="nav-label">Agenda</span></button>
+    <button class="nav-item ${["inicio","patio","ordens","agenda"].includes(tab) ? "" : "active"}" data-action="mais"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg></span><span class="nav-label">Mais</span></button>
   </nav>`;
 }
 const todayIso = () => iso(new Date());

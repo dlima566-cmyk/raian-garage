@@ -54,8 +54,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("painel novo: faturamento, ações e contadores",
     txt().includes("Faturamento de hoje") && txt().includes("+ Nova OS") &&
     txt().includes("CARROS NO PÁTIO") && txt().includes("AGENDAMENTOS DE HOJE"));
-  ok("barra inferior com + central e Mais",
-    !!d.querySelector(".bottomnav .nav-plus") && !!d.querySelector('[data-action="mais"]'));
+  ok("barra inferior: 6 colunas na ordem, + no fluxo e Mais",
+    [...d.querySelectorAll(".bottomnav > button")].length === 6 &&
+    [...d.querySelectorAll(".bottomnav > button")].map(b => b.getAttribute("aria-label") || b.textContent.trim()).join("|") ===
+      "Início|Pátio|Nova ordem|OS|Agenda|Mais" &&
+    !d.querySelector(".bottomnav .nav-plus-space"));
   await click('[data-action="dash-period"][data-id="7dias"]');
   ok("seletor de período troca o faturamento", txt().includes("Faturamento dos últimos 7 dias"));
   await click('[data-action="dash-eye"]');
