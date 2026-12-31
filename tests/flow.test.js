@@ -124,6 +124,37 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("vitrine mostra descrição editada", txt().includes("Descrição editada no teste.") &&
     !txt().includes("Lavagem externa completa com secagem"));
 
+  // admin (David): painel de controle, sem área da loja
+  await click('[data-action="go-login"]');
+  d.querySelector("#li-user").value = "david"; d.querySelector("#li-pass").value = "demo123";
+  await click('[data-action="do-login"]');
+  ok("admin abre Controle do sistema, sem financeiro/clientes",
+    txt().includes("Controle do sistema") && txt().includes("Validade atual") &&
+    !txt().includes("CARROS NO PÁTIO") && !d.querySelector(".bottomnav"));
+  const expBefore = d.querySelector("#admin-expires").dataset.date;
+  await click('[data-action="admin-renew"]');
+  const expAfter = d.querySelector("#admin-expires").dataset.date;
+  const diffDays = Math.round((new Date(expAfter) - new Date(expBefore)) / 86400000);
+  ok("admin renova +30 dias", diffDays === 30 && txt().includes("Ativa"));
+  await click('[data-action="admin-block"]');
+  ok("bloquear pede confirmação", txt().includes("Bloquear a área da loja agora?"));
+  await click('[data-action="modal-close"]'); // Voltar não bloqueia
+  ok("Voltar não bloqueia", txt().includes("Ativa"));
+  await click('[data-action="admin-block"]');
+  await click('[data-action="admin-block-confirm"]');
+  ok("admin bloqueia (status Bloqueada)", txt().includes("Bloqueada"));
+  await click('[data-action="admin-renew"]');
+  ok("renovar desbloqueia", txt().includes("Ativa") && !txt().includes("Bloqueada"));
+  ok("admin tem trocar senha e sair",
+    !!d.querySelector('[data-action="admin-change-pass"]') && !!d.querySelector('[data-action="logout"]'));
+  await click('[data-action="logout"]');
+  // dono não vê controle
+  await click('[data-action="go-login"]');
+  d.querySelector("#li-user").value = "raian"; d.querySelector("#li-pass").value = "demo123";
+  await click('[data-action="do-login"]');
+  ok("dono entra na loja e não vê Controle do sistema",
+    txt().includes("CARROS NO PÁTIO") && !txt().includes("Controle do sistema"));
+
   console.log(`\n${pass} passaram, ${fail} falharam`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error("ERRO:", e.message); process.exit(1); });

@@ -207,6 +207,21 @@ const RG = (() => {
     return { status: "ativo", daysLeft, expiresAt: String(raw) };
   }
 
+  // Controle do David (admin): renovar soma 30 dias a partir do vencimento
+  // atual se ainda válido (não perde dias pagos); vencido/sem data, de hoje.
+  // Bloquear põe o vencimento 10 dias atrás (passa dos 5 de carência).
+  function addDaysIso(isoStr, days) {
+    const [y, m, d] = String(isoStr).split("-").map(Number);
+    const dt = new Date(y, m - 1, d); dt.setDate(dt.getDate() + days);
+    return iso(dt);
+  }
+  function renewLicenseDate(license, now = new Date()) {
+    const st = licenseStatus(license, now);
+    const base = st.expiresAt && st.daysLeft >= 0 ? st.expiresAt : iso(now);
+    return addDaysIso(base, 30);
+  }
+  function blockedLicenseDate(now = new Date()) { return addDaysIso(iso(now), -10); }
+
   // Painel: faturamento (receitas lançadas) do período + contadores do pátio.
   function dashboardStats(state, period = "hoje", now = new Date()) {
     const hoje = iso(now);
@@ -229,7 +244,7 @@ const RG = (() => {
     return { revenue, counts, todayOrders };
   }
 
-  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, serviceDescription, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, dashboardStats };
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, serviceDescription, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, renewLicenseDate, blockedLicenseDate, addDaysIso, dashboardStats };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RG;
@@ -257,14 +272,15 @@ async function loadFirebase() {
 const DEMO_KEY = "raian-garage-demo-v1";
 const DEMO_USERS = {
   raian: { pass: "demo123", name: "Raian", role: "dono" },
-  ruan: { pass: "demo123", name: "Ruan", role: "socio" }
+  ruan: { pass: "demo123", name: "Ruan", role: "socio" },
+  david: { pass: "demo123", name: "David", role: "admin" }
 };
 const STATUS = { aguardando: "Aguardando", lavando: "Lavando", finalizando: "Finalizando", pronto: "Pronto", entregue: "Entregue", cancelada: "Cancelada" };
 const CHECK_ITEMS = ["Lataria e pintura", "Vidros", "Rodas e pneus", "Interior", "Painel e multimídia", "Faróis e lanternas", "Pertences no veículo"];
 
 let state = null;          // estado completo (interno) ou público (vitrine)
-let user = null;           // {name, role: 'dono'|'socio', email?}
-let view = "public";       // public | login | app
+let user = null;           // {name, role: 'dono'|'socio'|'admin', email?}
+let view = "public";       // public | login | app | admin
 let tab = "inicio";
 let pub = { serviceId: null, date: null, time: null };
 let dashPeriod = "hoje";   // hoje | ontem | 7dias
@@ -301,6 +317,7 @@ window.addEventListener("appinstalled", () => {
   toast("Raian Garage instalado 📲");
   if (view === "public") renderPublic();
   else if (view === "login") renderLogin();
+  else if (view === "admin") renderAdmin();
   else if (view === "app" && state) renderApp();
 });
 async function installApp() {
@@ -521,12 +538,18 @@ async function doLogin() {
     user = { name: prof.name, role: prof.role, email: u };
   }
   await loadLicense();
+  if (user.role === "admin") { view = "admin"; renderAdmin(); return toast("Bem-vindo, " + user.name + "!"); }
   await loadInternal(); view = "app"; tab = "inicio"; renderApp();
   if (RG.licenseStatus(license).status !== "vencido") toast("Bem-vindo, " + user.name + "!");
 }
+const DEMO_LICENSE_KEY = "raian-garage-demo-license";
 async function loadLicense() {
   license = null;
-  if (!FB_ON) return;
+  if (!FB_ON) {
+    try { license = JSON.parse(localStorage.getItem(DEMO_LICENSE_KEY) || "null"); } catch (e) {}
+    if (!license) license = { expiresAt: RG.addDaysIso(iso(new Date()), 10), plan: "mensal" };
+    return;
+  }
   try {
     const snap = await fb.fsM.getDoc(fb.fsM.doc(fb.db, "shop", "license"));
     if (snap.exists()) license = snap.data();
@@ -537,6 +560,72 @@ async function loadProfile(fbUser) {
     const snap = await fb.fsM.getDoc(fb.fsM.doc(fb.db, "profiles", fbUser.uid));
     return snap.exists() ? snap.data() : null;
   } catch (e) { return null; }
+}
+async function saveLicense(expiresAt) {
+  const next = { expiresAt, plan: (license && license.plan) || "mensal", updatedAt: new Date().toISOString() };
+  if (!FB_ON) { license = next; localStorage.setItem(DEMO_LICENSE_KEY, JSON.stringify(next)); return true; }
+  try {
+    await fb.fsM.setDoc(fb.fsM.doc(fb.db, "shop", "license"), next);
+    license = next; return true;
+  } catch (e) { toast("Erro ao salvar validade: " + (e.message || e)); return false; }
+}
+// ----- controle do sistema (só David/admin; sem acesso à loja) -----
+function renderAdmin() {
+  const lic = RG.licenseStatus(license);
+  const label = { ativo: "✅ Ativa", aviso: "⏳ Aviso de renovação", carencia: "⚠️ Em carência", vencido: "⛔ Bloqueada" }[lic.status];
+  const days = lic.daysLeft === null ? "sem data de validade definida"
+    : lic.daysLeft >= 0 ? `faltam ${lic.daysLeft} dia(s)`
+    : lic.status === "carencia" ? `venceu há ${-lic.daysLeft} dia(s) · carência: ${lic.graceLeft} dia(s) restante(s)`
+    : `venceu há ${-lic.daysLeft} dia(s)`;
+  appEl().innerHTML = `
+  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — validade de exemplo neste aparelho</div>`}
+  <div class="wrap" style="max-width:520px">
+    <div class="hero"><div class="hero-logo"><img src="assets/logo.svg" alt="Raian Garage"></div>
+      <h1>Controle do sistema</h1><p class="hero-sub">RAIAN GARAGE · OLÁ, ${esc(String(user.name).toUpperCase())}</p></div>
+    <div class="card">
+      <p class="muted small">Validade atual</p>
+      <p style="font-size:1.6rem;font-weight:800" id="admin-expires" data-date="${lic.expiresAt || ""}">${lic.expiresAt ? fmtDate(lic.expiresAt) : "—"}</p>
+      <p style="margin-top:6px"><b id="admin-status">${label}</b> <span class="muted">· ${days}</span></p>
+      <p style="margin-top:16px"><button class="btn btn-neon block" data-action="admin-renew">🔄 Renovar +30 dias</button></p>
+      <label>Definir data de validade</label>
+      <div class="row"><input id="admin-date" type="date" value="${lic.expiresAt || ""}" class="grow">
+      <button class="btn ghost" data-action="admin-set-date">Salvar data</button></div>
+      <p style="margin-top:16px"><button class="btn danger block" data-action="admin-block">⛔ Bloquear agora</button></p>
+      <p class="small muted" style="margin-top:10px">Bloquear trava só a área da loja. O link de agendamento dos clientes continua funcionando. Renovar desbloqueia.</p>
+    </div>
+    <div class="card">
+      <h2>🔐 Trocar senha</h2>
+      <p class="small muted" style="margin:8px 0">Se você entrou com a senha temporária, troque agora por uma sua.</p>
+      <label>Senha atual (só se o sistema pedir)</label>
+      <input id="admin-pass-current" type="password" autocomplete="current-password">
+      <label>Nova senha</label>
+      <input id="admin-pass-new" type="password" autocomplete="new-password">
+      <label>Confirmar nova senha</label>
+      <input id="admin-pass-confirm" type="password" autocomplete="new-password">
+      <p style="margin-top:14px"><button class="btn block" data-action="admin-change-pass">Trocar senha</button></p>
+    </div>
+    <p style="margin-top:14px"><button class="btn ghost block" data-action="logout">Sair</button></p>
+  </div>`;
+}
+async function adminChangePassword() {
+  const cur = $("#admin-pass-current").value, nw = $("#admin-pass-new").value, cf = $("#admin-pass-confirm").value;
+  if (!nw || nw.length < 6) return toast("A nova senha precisa de pelo menos 6 caracteres.");
+  if (nw !== cf) return toast("A confirmação não bate com a nova senha.");
+  if (!FB_ON) return toast("No modo demonstração a senha não muda (demo123).");
+  const fbUser = fb.auth.currentUser;
+  if (!fbUser) return toast("Sessão expirada. Saia e entre de novo.");
+  try { await fb.authM.updatePassword(fbUser, nw); }
+  catch (e) {
+    if (!/requires-recent-login/.test(e.code || "")) return toast("Não deu para trocar: " + (e.message || e));
+    if (!cur) return toast("Informe a senha atual para confirmar a troca.");
+    try {
+      const cred = fb.authM.EmailAuthProvider.credential(fbUser.email, cur);
+      await fb.authM.reauthenticateWithCredential(fbUser, cred);
+      await fb.authM.updatePassword(fbUser, nw);
+    } catch (e2) { return toast("Senha atual incorreta ou erro ao trocar: " + (e2.message || e2)); }
+  }
+  toast("Senha trocada ✅ Use a nova no próximo acesso.");
+  renderAdmin();
 }
 async function doLogout() {
   if (FB_ON) await fb.authM.signOut(fb.auth); else sessionStorage.removeItem("rg-demo-user");
@@ -1025,6 +1114,38 @@ document.addEventListener("click", async e => {
   if (a === "install-app") return installApp();
   if (a === "do-login") return doLogin();
   if (a === "logout") return doLogout();
+  if (a === "admin-renew") {
+    if (!user || user.role !== "admin") return;
+    const next = RG.renewLicenseDate(license);
+    if (await saveLicense(next)) { renderAdmin(); toast("Validade renovada até " + fmtDate(next) + " ✅"); }
+    return;
+  }
+  if (a === "admin-set-date") {
+    if (!user || user.role !== "admin") return;
+    const d = $("#admin-date").value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return toast("Escolha uma data.");
+    if (await saveLicense(d)) { renderAdmin(); toast("Validade definida para " + fmtDate(d) + " ✅"); }
+    return;
+  }
+  if (a === "admin-block") {
+    if (!user || user.role !== "admin") return;
+    modal(`<h2>Bloquear a área da loja agora?</h2>
+      <p style="margin:12px 0">Raian e Ruan não vão conseguir entrar na área da loja até você renovar. O agendamento dos clientes pelo link continua funcionando.</p>
+      <div class="row" style="margin-top:16px">
+        <button class="btn ghost grow" data-action="modal-close">Voltar</button>
+        <button class="btn danger grow" data-action="admin-block-confirm">Sim, bloquear</button></div>`);
+    return;
+  }
+  if (a === "admin-block-confirm") {
+    if (!user || user.role !== "admin") return;
+    closeModal();
+    if (await saveLicense(RG.blockedLicenseDate())) { renderAdmin(); toast("Área da loja bloqueada ⛔"); }
+    return;
+  }
+  if (a === "admin-change-pass") {
+    if (!user || user.role !== "admin") return;
+    return adminChangePassword();
+  }
   if (a === "tab") { closeModal(); tab = id; return renderApp(); }
   if (a === "mais") {
     modal(`<h2>Mais</h2><div class="mais-grid">${TABS.filter(([tid]) => tid !== "config" || isOwner())
@@ -1206,11 +1327,15 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal()
       const prof = await loadProfile(fbUser);
       if (prof) { user = { name: prof.name, role: prof.role, email: fbUser.email };
         await loadLicense();
+        if (user.role === "admin") { view = "admin"; return renderAdmin(); }
         await loadInternal(); view = "app"; return renderApp(); }
     }
   } else {
     const u = sessionStorage.getItem("rg-demo-user");
-    if (u && DEMO_USERS[u]) { user = { name: DEMO_USERS[u].name, role: DEMO_USERS[u].role }; await loadInternal(); view = "app"; return renderApp(); }
+    if (u && DEMO_USERS[u]) { user = { name: DEMO_USERS[u].name, role: DEMO_USERS[u].role };
+      await loadLicense();
+      if (user.role === "admin") { view = "admin"; return renderAdmin(); }
+      await loadInternal(); view = "app"; return renderApp(); }
   }
   await loadPublic(); renderPublic();
 })();

@@ -147,5 +147,18 @@ ok("shop/public inclui description com fallback",
   pub5.services[0].description === "Lavagem externa completa com secagem e pretinho nos pneus." &&
   pub5.services[1].description === "Descrição editada pelo dono.");
 
+// controle do admin: renovar +30 e bloquear
+ok("renovar válido soma 30 do vencimento (não perde dias)",
+  RG.renewLicenseDate({ expiresAt: "2027-01-28" }, licNow) === "2027-02-27");
+ok("renovar vencido soma 30 de hoje",
+  RG.renewLicenseDate({ expiresAt: "2026-12-20" }, licNow) === "2027-01-28");
+ok("renovar sem licença soma 30 de hoje",
+  RG.renewLicenseDate(null, licNow) === "2027-01-28");
+ok("bloquear põe vencimento 10 dias atrás (passa da carência)",
+  RG.blockedLicenseDate(licNow) === "2026-12-19" &&
+  RG.licenseStatus({ expiresAt: RG.blockedLicenseDate(licNow) }, licNow).status === "vencido");
+ok("renovar depois de bloquear desbloqueia",
+  RG.licenseStatus({ expiresAt: RG.renewLicenseDate({ expiresAt: RG.blockedLicenseDate(licNow) }, licNow) }, licNow).status === "ativo");
+
 console.log(`\n${pass} passaram, ${fail} falharam`);
 process.exit(fail ? 1 : 0);
