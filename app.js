@@ -95,7 +95,7 @@ const RG = (() => {
         mk({ clientName: "Maria Exemplo", whatsapp: "84988880000", vehicle: "Hyundai Creta", plate: "XYZ9K87", serviceId: "lav-basica", date: sat, time: "09:00", status: "pendente", source: "link" })
       ],
       orders: [
-        mk({ clientName: "Cliente Exemplo", whatsapp: "84999990000", vehicle: "VW Polo", plate: "ABC1D23", items: ["lav-basica"], date: sat, time: "07:30", status: "lavando", discount: 0, employee: "Ruan", checklist: { items: {}, notes: "", photos: [] } })
+        mk({ clientName: "Cliente Exemplo", whatsapp: "84999990000", vehicle: "VW Polo", plate: "ABC1D23", items: ["lav-basica"], date: sat, time: "07:30", status: "lavando", discount: 0, employee: "Ruan", checklist: { notes: "", photos: [] } })
       ],
       finance: [], followupsDone: []
     };
@@ -355,7 +355,6 @@ const DEMO_USERS = {
   david: { pass: "demo123", name: "David", role: "admin" }
 };
 const STATUS = { aguardando: "Aguardando", lavando: "Lavando", finalizando: "Finalizando", pronto: "Pronto", entregue: "Entregue", cancelada: "Cancelada" };
-const CHECK_ITEMS = ["Lataria e pintura", "Vidros", "Rodas e pneus", "Interior", "Painel e multimídia", "Faróis e lanternas", "Pertences no veículo"];
 
 let state = null;          // estado completo (interno) ou público (vitrine)
 let user = null;           // {name, role: 'dono'|'socio'|'admin', email?}
@@ -1115,8 +1114,7 @@ async function photoUrl(p) {
 }
 async function openOrder(id) {
   const o = state.orders.find(x => x.id === id); if (!o) return;
-  o.checklist = o.checklist || { items: {}, notes: "", photos: [] };
-  o.checklist.items = o.checklist.items || {};
+  o.checklist = o.checklist || { notes: "", photos: [] };
   o.checklist.photos = o.checklist.photos || [];
   o.checklist.damages = o.checklist.damages || {};
   o.checklist.customDamages = Array.isArray(o.checklist.customDamages) ? o.checklist.customDamages : [];
@@ -1128,11 +1126,7 @@ async function openOrder(id) {
     <p class="muted small">👤 ${esc(o.clientName)} · 💬 ${esc(fmtWhats(o.whatsapp))}${o.vehicleType ? " · " + esc(vehicleTypeLabel(o.vehicleType)) : ""} · 📅 ${fmtDate(o.date)} às ${o.time}<br>
     ✨ ${o.items.map(i => esc((svcById(i) || {}).name || "")).join(", ")} · <b class="orange">${money(orderTotal(state, o))}</b>
     · comissão ${money(orderCommission(state, o))} (${esc(o.employee || "—")})</p>
-    <h2>Checklist de entrada</h2>
-    ${CHECK_ITEMS.map(item => `<label class="checkline">
-      <input type="checkbox" data-check="${esc(item)}" data-order="${o.id}" ${o.checklist.items[item] ? "checked" : ""}>
-      <span class="grow">${esc(item)}</span></label>`).join("")}
-    <div class="row" style="margin-top:20px">
+    <div class="row" style="margin-top:16px">
       <h2 class="grow" style="margin:0">🔍 Checklist de avarias</h2>
       <span class="badge orange" id="ck-damage-count">${dmg.count ? "⚠️ " + dmg.count + (dmg.count === 1 ? " avaria" : " avarias") : "Nenhuma avaria"}</span>
     </div>
@@ -1164,9 +1158,6 @@ async function openOrder(id) {
       ${isOwner() && o.status !== "cancelada" ? `<button class="btn danger grow" data-action="cancel-order" data-id="${o.id}">Cancelar ordem</button>` : ""}
     </div>`);
   $("#ck-notes").addEventListener("change", async e => { o.checklist.notes = e.target.value; await save(); toast("Observações salvas."); });
-  document.querySelectorAll("[data-check]").forEach(el => el.addEventListener("change", async () => {
-    o.checklist.items[el.dataset.check] = el.checked; await save();
-  }));
   const updateDamageCount = () => {
     const n = RG.damageSummary(o.checklist).count;
     const badge = $("#ck-damage-count");
@@ -1278,7 +1269,7 @@ async function printOrder(id) {
               <ul style="margin:0 0 6px 20px">${d.custom.map(i => `<li>☑ ${esc(i)}</li>`).join("")}</ul>` : "")
           : `<p>Nenhuma avaria registrada na entrada.</p>`);
     })()}
-    ${o.checklist && o.checklist.notes ? `<p style="margin-top:14px"><b>Observações do checklist:</b> ${esc(o.checklist.notes)}</p>` : ""}
+    ${o.checklist && o.checklist.notes ? `<p style="margin-top:14px"><b>Observações:</b> ${esc(o.checklist.notes)}</p>` : ""}
     ${printPhotos.length ? `<h2 style="margin:20px 0 8px">Fotos do checklist</h2><div class="photos">${printPhotos.map(u => `<img src="${u}" alt="Foto do checklist">`).join("")}</div>` : ""}
     <p style="margin-top:28px">Assinatura: ___________________________________</p>`;
   window.print();
@@ -1378,7 +1369,7 @@ document.addEventListener("click", async e => {
     state.orders.unshift({ id: uid(), clientName: b.clientName, whatsapp: b.whatsapp, vehicle: b.vehicle, plate: b.plate,
       vehicleType: b.vehicleType || "", appliedPrices: appliedPricesFor([b.serviceId], b.vehicleType),
       items: [b.serviceId], date: b.date, time: b.time, status: "aguardando", discount: 0, employee: "Raian",
-      checklist: { items: {}, notes: "", photos: [] }, createdAt: new Date().toISOString() });
+      checklist: { notes: "", photos: [] }, createdAt: new Date().toISOString() });
     await save(); renderApp(); toast("Agendamento confirmado e ordem criada ✅");
     return;
   }
@@ -1409,7 +1400,7 @@ document.addEventListener("click", async e => {
       appliedPrices: appliedPricesFor(items, vehicleType), items,
       date: $("#no-date").value, time: $("#no-time").value, status: "aguardando",
       discount: Number($("#no-discount").value.replace(",", ".")) || 0, employee: $("#no-emp").value,
-      checklist: { items: {}, notes: "", photos: [] }, createdAt: new Date().toISOString() });
+      checklist: { notes: "", photos: [] }, createdAt: new Date().toISOString() });
     await save(); closeModal(); tab = "patio"; renderApp(); toast("Ordem criada ✅");
     return;
   }

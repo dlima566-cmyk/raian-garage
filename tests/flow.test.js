@@ -114,6 +114,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const file = d.querySelector("#ck-photo");
   ok("checklist só câmera (capture=environment)", !!file && file.getAttribute("capture") === "environment");
   ok("sem opção de galeria", !txt().toLowerCase().includes("galeria"));
+  ok("sem checklist de entrada antigo na ordem",
+    !txt().includes("Checklist de entrada") && !txt().includes("Lataria e pintura") &&
+    !txt().includes("Pertences no veículo") && !txt().includes("Faróis e lanternas") &&
+    !d.querySelector("[data-check]"));
   // checklist de avarias por categorias
   ok("avarias separadas por lugar do carro",
     txt().includes("Checklist de avarias") &&
@@ -147,6 +151,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await click('[data-action="print-order"]');
   const pa = d.querySelector(".print-area");
   ok("PDF/impressão com logo e loja", !!pa && pa.innerHTML.includes("assets/logo.svg") && pa.textContent.includes("Raian Garage") && w.__printed);
+  ok("PDF sem checklist de entrada antigo",
+    !pa.textContent.includes("Checklist de entrada") &&
+    !pa.textContent.includes("Lataria e pintura") &&
+    !pa.textContent.includes("Pertences no veículo"));
   ok("PDF com avarias agrupadas por categoria",
     pa.textContent.includes("Checklist de avarias (2)") &&
     pa.textContent.includes("EXTERIOR") && pa.textContent.includes("Amassados") &&
