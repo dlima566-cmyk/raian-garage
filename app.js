@@ -364,6 +364,33 @@ let pub = { serviceId: null, date: null, time: null, vehicleType: "hatch" };
 let dashPeriod = "hoje";   // hoje | ontem | 7dias
 let dashHide = false;      // olho do faturamento
 let patioFilter = null;    // parafazer | servico | concluido | pago
+let bootRefreshing = false; // pintou do cache e está atualizando em 2º plano
+
+// ----- cache local de abertura (pinta instantâneo, atualiza em 2º plano) -----
+// Público: vitrine anonimizada. Interno: só da conta que logou (ownerKey =
+// uid do Firebase ou usuário demo), limpo no logout; admin nunca usa/grava.
+const CACHE_PUBLIC_KEY = "rg-cache-public-v1";
+const CACHE_INTERNAL_KEY = "rg-cache-internal-v1";
+const CACHE_LAST_VIEW_KEY = "rg-last-view-v1";
+const cacheRead = key => { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (e) { return null; } };
+const cacheWrite = (key, val) => { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} };
+const cacheClearInternal = () => { try { localStorage.removeItem(CACHE_INTERNAL_KEY); } catch (e) {} };
+function ownerKeyOf() {
+  if (!user || user.role === "admin") return null;
+  if (FB_ON && fb && fb.auth.currentUser) return fb.auth.currentUser.uid;
+  return "demo:" + String(user.name || "").toLowerCase();
+}
+function cacheSavePublic() {
+  if (!state || !state.settings || !Array.isArray(state.services)) return;
+  cacheWrite(CACHE_PUBLIC_KEY, { at: Date.now(), state: clean(RG.publicShopData(state)) });
+}
+function cacheSaveInternal() {
+  const ownerKey = ownerKeyOf();
+  if (!ownerKey || !state || !state.settings) return;
+  cacheWrite(CACHE_INTERNAL_KEY, { at: Date.now(), ownerKey, user: { name: user.name, role: user.role, email: user.email || "" }, license, state: clean(state) });
+  cacheWrite(CACHE_LAST_VIEW_KEY, "app");
+}
+function hideBoot() { const el = document.getElementById("boot-splash"); if (el) el.remove(); }
 
 
 const $ = sel => document.querySelector(sel);
@@ -422,6 +449,7 @@ function demoLoad() {
 }
 const clean = o => JSON.parse(JSON.stringify(o)); // Firestore não aceita undefined
 async function save() {
+  cacheSaveInternal(); cacheSavePublic();
   if (!FB_ON) { localStorage.setItem(DEMO_KEY, JSON.stringify(state)); return; }
   try {
     const { doc, setDoc } = fb.fsM;
@@ -433,14 +461,20 @@ async function save() {
 async function loadInternal() {
   if (!FB_ON) { state = demoLoad(); return; }
   const { doc, getDoc, collection, getDocs, query, orderBy } = fb.fsM;
+  // estado + solicitações do link público em paralelo (coleção própria)
+  const [snapR, qsR] = await Promise.allSettled([
+    getDoc(doc(fb.db, "shop", "state")),
+    getDocs(query(collection(fb.db, "booking_requests"), orderBy("createdAt", "desc")))
+  ]);
   try {
-    const snap = await getDoc(doc(fb.db, "shop", "state"));
+    if (snapR.status !== "fulfilled") throw snapR.reason;
+    const snap = snapR.value;
     if (snap.exists() && snap.data().data) state = snap.data().data;
     else { state = RG.seedState(); await save(); } // primeiro acesso: cria estrutura + vitrine
-  } catch (e) { toast("Erro ao carregar dados: " + (e.message || e)); state = RG.seedState(); return; }
-  // solicitações do link público vivem em coleção própria (regras do Firestore)
+  } catch (e) { toast("Erro ao carregar dados: " + (e.message || e)); if (!bootRefreshing) state = RG.seedState(); return; }
   try {
-    const qs = await getDocs(query(collection(fb.db, "booking_requests"), orderBy("createdAt", "desc")));
+    if (qsR.status !== "fulfilled") throw qsR.reason;
+    const qs = qsR.value;
     const known = new Map(state.bookings.filter(b => b.remoteId).map(b => [b.remoteId, b]));
     qs.forEach(d => {
       const r = d.data();
@@ -452,6 +486,7 @@ async function loadInternal() {
       });
     });
   } catch (e) { /* sem solicitações legíveis: segue com o estado */ }
+  cacheSaveInternal();
 }
 async function loadPublic() {
   publicError = false;
@@ -462,7 +497,14 @@ async function loadPublic() {
     const data = snap.data();
     state = { settings: Object.assign(RG.defaultSettings(), data.settings), services: data.services,
               bookings: data.bookings || [], orders: data.orders || [] };
+    cacheSavePublic();
   } catch (e) {
+    const cached = cacheRead(CACHE_PUBLIC_KEY);
+    if (cached && cached.state && cached.state.settings) {
+      state = { settings: Object.assign(RG.defaultSettings(), cached.state.settings), services: cached.state.services,
+                bookings: cached.state.bookings || [], orders: cached.state.orders || [] };
+      return;
+    }
     publicError = true; // plano B: vitrine com dados da loja + botão WhatsApp
     state = { settings: RG.defaultSettings(), services: RG.seedServices(), bookings: [], orders: [] };
   }
@@ -503,6 +545,7 @@ function publicDays() {
   return out;
 }
 function renderPublic() {
+  hideBoot();
   const s = state.settings;
   if (!pub.serviceId) pub.serviceId = (state.services.find(x => x.active) || {}).id;
   const days = publicDays();
@@ -608,6 +651,7 @@ async function submitBooking() {
 
 // ----- login -----
 function renderLogin() {
+  hideBoot();
   appEl().innerHTML = `
   ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — usuários demo: raian / ruan, senha demo123</div>`}
   <div class="wrap" style="max-width:440px">
@@ -648,9 +692,9 @@ async function doLogin() {
     if (!prof) { await fb.authM.signOut(fb.auth); return toast("Usuário sem perfil. Peça ao dono para cadastrar."); }
     user = { name: prof.name, role: prof.role, email: u };
   }
-  await loadLicense();
-  if (user.role === "admin") { view = "admin"; renderAdmin(); return toast("Bem-vindo, " + user.name + "!"); }
-  await loadInternal(); view = "app"; tab = "inicio"; renderApp();
+  if (user.role === "admin") { cacheClearInternal(); await loadLicense(); view = "admin"; cacheWrite(CACHE_LAST_VIEW_KEY, "admin"); renderAdmin(); return toast("Bem-vindo, " + user.name + "!"); }
+  await Promise.all([loadLicense(), loadInternal()]);
+  view = "app"; tab = "inicio"; cacheSaveInternal(); renderApp();
   if (RG.licenseStatus(license).status !== "vencido") toast("Bem-vindo, " + user.name + "!");
 }
 const DEMO_LICENSE_KEY = "raian-garage-demo-license";
@@ -682,6 +726,7 @@ async function saveLicense(expiresAt) {
 }
 // ----- controle do sistema (só David/admin; sem acesso à loja) -----
 function renderAdmin() {
+  hideBoot();
   const lic = RG.licenseStatus(license);
   const label = { ativo: "✅ Ativa", aviso: "⏳ Aviso de renovação", carencia: "⚠️ Em carência", vencido: "⛔ Bloqueada" }[lic.status];
   const days = lic.daysLeft === null ? "sem data de validade definida"
@@ -740,6 +785,7 @@ async function adminChangePassword() {
 }
 async function doLogout() {
   if (FB_ON) await fb.authM.signOut(fb.auth); else sessionStorage.removeItem("rg-demo-user");
+  cacheClearInternal(); cacheWrite(CACHE_LAST_VIEW_KEY, "public");
   user = null; license = null; view = "public"; await loadPublic(); renderPublic();
 }
 
@@ -751,6 +797,7 @@ const TABS = [
   ["config", "⚙️", "Config"]
 ];
 function renderApp() {
+  hideBoot();
   const lic = RG.licenseStatus(license);
   if (lic.status === "vencido") {
     appEl().innerHTML = `
@@ -1289,6 +1336,8 @@ document.addEventListener("click", async e => {
   const a = el.dataset.action, id = el.dataset.id;
   if (a === "modal-back" && e.target !== el) return;
   if (a === "modal-close" || a === "modal-back") return closeModal();
+  if (bootRefreshing && view === "app" && !["tab", "mais", "logout", "install-app"].includes(a))
+    return toast("Atualizando dados… só um instante.");
   if (a === "pub-vehicle-type") { pub.vehicleType = id; return renderPublic(); }
   if (a === "pub-service") { pub.serviceId = id; pub.time = null; return renderPublic(); }
   if (a === "pub-day") { pub.date = id; pub.time = null; return renderPublic(); }
@@ -1518,29 +1567,68 @@ document.addEventListener("change", e => {
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
 
 // ----- início -----
+// Pinta já do cache local (interno se a última tela foi a loja, senão a
+// vitrine) e atualiza em 2º plano: SDK/auth/Firestore não seguram a pintura.
+function bootPaintFromCache() {
+  // Interno só pinta depois do auth confirmar o dono do cache (nunca dado de
+  // outra conta); aqui, só a vitrine pública (anonimizada) pinta na hora.
+  const last = cacheRead(CACHE_LAST_VIEW_KEY);
+  if (last !== "app" && last !== "admin") {
+    const c = cacheRead(CACHE_PUBLIC_KEY);
+    if (c && c.state && c.state.settings && Array.isArray(c.state.services)) {
+      state = { settings: Object.assign(RG.defaultSettings(), c.state.settings), services: c.state.services,
+                bookings: c.state.bookings || [], orders: c.state.orders || [] };
+      view = "public"; bootRefreshing = true; renderPublic(); return true;
+    }
+  }
+  return false;
+}
 (async function init() {
+  const painted = bootPaintFromCache();
   if (fbConfigured()) {
     try { await loadFirebase(); FB_ON = true; }
     catch (e) { /* sem rede/CDN: cai para demonstração com aviso */ }
   }
-  if (FB_ON) {
-    const fbUser = await new Promise(resolve => {
-      const off = fb.authM.onAuthStateChanged(fb.auth, u => { off(); resolve(u); });
-    });
-    if (fbUser) {
-      const prof = await loadProfile(fbUser);
-      if (prof) { user = { name: prof.name, role: prof.role, email: fbUser.email };
-        await loadLicense();
-        if (user.role === "admin") { view = "admin"; return renderAdmin(); }
-        await loadInternal(); view = "app"; return renderApp(); }
+  try {
+    if (FB_ON) {
+      const fbUser = await new Promise(resolve => {
+        const off = fb.authM.onAuthStateChanged(fb.auth, u => { off(); resolve(u); });
+      });
+      if (fbUser) {
+        const c = cacheRead(CACHE_INTERNAL_KEY);
+        if (c && c.ownerKey === fbUser.uid && c.state && c.state.settings && c.user && c.user.role !== "admin") {
+          state = c.state; user = c.user; license = c.license || null;
+          view = "app"; bootRefreshing = true; renderApp();
+        }
+        const [prof] = await Promise.all([loadProfile(fbUser), loadLicense()]);
+        if (prof && prof.role === "admin") {
+          cacheClearInternal();
+          user = { name: prof.name, role: prof.role, email: fbUser.email };
+          cacheWrite(CACHE_LAST_VIEW_KEY, "admin"); if (view !== "login") { view = "admin"; renderAdmin(); } return;
+        }
+        if (prof) {
+          user = { name: prof.name, role: prof.role, email: fbUser.email };
+          await loadInternal(); cacheSaveInternal(); if (view !== "login") { view = "app"; renderApp(); } return;
+        }
+      }
+      // sem sessão/perfil: cache interno não pode ficar na tela
+      cacheClearInternal(); user = null; license = null;
+    } else {
+      const u = sessionStorage.getItem("rg-demo-user");
+      if (u && DEMO_USERS[u]) {
+        user = { name: DEMO_USERS[u].name, role: DEMO_USERS[u].role };
+        const c = cacheRead(CACHE_INTERNAL_KEY);
+        if (user.role !== "admin" && c && c.ownerKey === "demo:" + user.name.toLowerCase() && c.state && c.state.settings) {
+          state = c.state; license = c.license || null; view = "app"; bootRefreshing = true; renderApp();
+        }
+        if (user.role === "admin") { cacheClearInternal(); await loadLicense(); view = "admin"; cacheWrite(CACHE_LAST_VIEW_KEY, "admin"); return renderAdmin(); }
+        await Promise.all([loadLicense(), loadInternal()]);
+        view = "app"; cacheSaveInternal(); return renderApp();
+      }
+      cacheClearInternal(); user = null; license = null;
     }
-  } else {
-    const u = sessionStorage.getItem("rg-demo-user");
-    if (u && DEMO_USERS[u]) { user = { name: DEMO_USERS[u].name, role: DEMO_USERS[u].role };
-      await loadLicense();
-      if (user.role === "admin") { view = "admin"; return renderAdmin(); }
-      await loadInternal(); view = "app"; return renderApp(); }
-  }
-  await loadPublic(); renderPublic();
+    cacheWrite(CACHE_LAST_VIEW_KEY, "public");
+    await loadPublic(); if (view !== "login") { view = "public"; renderPublic(); }
+  } finally { bootRefreshing = false; hideBoot(); }
 })();
 }

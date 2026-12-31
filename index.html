@@ -13,14 +13,28 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Raian Garage">
-<link rel="stylesheet" href="styles.css?v=20">
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js">
+<link rel="stylesheet" href="styles.css?v=21">
+<style>
+html,body{background:#0a0a0a;margin:0}
+#boot-splash{position:fixed;inset:0;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(circle at 50% 38%,rgba(255,122,0,.16),#0a0a0a 62%);color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center;padding:24px}
+#boot-splash img{width:128px;height:128px;object-fit:contain;border-radius:28px;box-shadow:0 0 42px rgba(255,122,0,.45)}
+#boot-splash b{font-size:1.25rem;letter-spacing:.04em}
+#boot-splash .boot-spin{width:38px;height:38px;border-radius:50%;border:4px solid rgba(255,122,0,.25);border-top-color:#ff8a00;box-shadow:0 0 18px rgba(255,122,0,.55);animation:bootspin .8s linear infinite}
+#boot-splash span{color:#ffb066;font-size:.95rem}
+@keyframes bootspin{to{transform:rotate(360deg)}}
+</style>
 </head>
 <body>
+<div id="boot-splash" role="status" aria-label="Carregando Raian Garage"><img src="assets/icon-192.png" alt="Raian Garage"><b>Raian Garage</b><div class="boot-spin"></div><span>Carregando…</span></div>
 <div id="app" aria-live="polite"></div>
 <div id="modal-root"></div>
 <div id="toast-root"></div>
-<script src="config.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="config.js?v=21"></script>
+<script src="app.js?v=21"></script>
 <script>
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));

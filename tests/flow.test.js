@@ -21,6 +21,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const txt = () => d.body.textContent;
   const click = async (sel) => { const el = d.querySelector(sel); if (!el) throw new Error("não achou " + sel); el.click(); await sleep(250); };
 
+  ok("splash de abertura some após a primeira pintura", !d.querySelector("#boot-splash"));
   ok("vitrine abre com logo/serviços/horário", txt().includes("Lavagem básica") && txt().includes("Sábado e domingo"));
   ok("vitrine mostra descrição dos serviços",
     txt().includes("Lavagem externa completa com secagem e pretinho nos pneus.") &&
@@ -251,6 +252,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await click('[data-action="do-login"]');
   ok("dono entra na loja e não vê Controle do sistema",
     txt().includes("CARROS NO PÁTIO") && !txt().includes("Controle do sistema"));
+
+  ok("cache interno gravado pra abertura instantânea",
+    !!w.localStorage.getItem("rg-cache-internal-v1"));
+  await click('[data-action="logout"]');
+  ok("logout limpa cache interno e mantém cache da vitrine",
+    !w.localStorage.getItem("rg-cache-internal-v1") && !!w.localStorage.getItem("rg-cache-public-v1"));
 
   console.log(`\n${pass} passaram, ${fail} falharam`);
   process.exit(fail ? 1 : 0);
