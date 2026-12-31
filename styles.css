@@ -238,3 +238,21 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .dash-appt-info small{color:var(--muted)}
 .dash-appt-arrow{color:var(--muted);font-size:1.4rem}
 @media(max-width:380px){.dash-counters{gap:6px}.dash-counter b{font-size:1.35rem}.dash-actions button{font-size:.78rem}}
+
+/* preços por tipo de veículo */
+.vehicle-types{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 8px}
+.vehicle-type{background:var(--surface);border:1.5px solid rgba(255,122,24,.28);color:var(--text);
+  border-radius:16px;padding:12px 4px 10px;font-weight:700;font-size:.8rem;line-height:1.25;text-align:center}
+.vehicle-type .vt-ico{display:block;font-size:1.45rem;margin-bottom:5px}
+.vehicle-type.selected{border-color:var(--neon);color:#140900;font-weight:800;
+  background:linear-gradient(135deg,#ffb03a,var(--neon) 55%,var(--orange2));box-shadow:var(--glow)}
+.booking-summary{margin-top:16px;padding:12px 14px;border:1.5px solid rgba(255,122,24,.45);
+  border-radius:14px;background:rgba(255,122,24,.08);text-align:center}
+.booking-summary b{color:var(--neon);font-size:1.05rem}
+details.prices-by-type{margin-top:14px;border:1.5px solid rgba(255,122,24,.35);border-radius:16px;
+  padding:12px 14px;background:rgba(255,122,24,.05)}
+details.prices-by-type summary{cursor:pointer;font-weight:800;color:var(--neon);list-style:none}
+details.prices-by-type summary::-webkit-details-marker{display:none}
+details.prices-by-type summary::after{content:" ▾";color:var(--muted)}
+details.prices-by-type[open] summary::after{content:" ▴"}
+@media(max-width:380px){.vehicle-types{grid-template-columns:repeat(2,1fr)}}

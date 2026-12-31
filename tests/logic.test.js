@@ -191,5 +191,42 @@ ok("remover personalizada",
   RG.damageSummary(ckDmg).count === 2);
 ok("personalizada vazia não entra", RG.addCustomDamage(ckDmg, "   ") === false);
 
+
+// preços por tipo de veículo (editáveis pelo dono; vazio = padrão)
+ok("6 tipos de veículo na ordem combinada",
+  RG.VEHICLE_TYPES.map(t => t.id).join("|") === "hatch|sedan|suv|picape|caminhao|moto" &&
+  RG.vehicleTypeLabel("suv") === "SUV" && RG.vehicleTypeLabel("x") === "");
+const svcTipo = { id: "lav-basica", price: 50, pricesByType: { suv: 70, picape: "90,50", moto: "", hatch: null } };
+ok("priceFor usa preço do tipo quando definido", RG.priceFor(svcTipo, "suv") === 70);
+ok("priceFor aceita vírgula decimal", RG.priceFor(svcTipo, "picape") === 90.5);
+ok("priceFor cai no padrão sem preço do tipo",
+  RG.priceFor(svcTipo, "sedan") === 50 && RG.priceFor(svcTipo, "moto") === 50 &&
+  RG.priceFor(svcTipo, "hatch") === 50 && RG.priceFor(svcTipo, "") === 50 &&
+  RG.priceFor({ price: 50 }, "suv") === 50 && RG.priceFor(null, "suv") === 0);
+ok("cleanPricesByType descarta vazio/inválido/desconhecido",
+  JSON.stringify(RG.cleanPricesByType({ suv: 70, moto: "", caminhao: "abc", aviao: 10, sedan: -5 })) === '{"suv":70}' &&
+  JSON.stringify(RG.cleanPricesByType(undefined)) === "{}");
+const st6 = RG.seedState(now); st6.bookings = []; st6.orders = [];
+st6.services.find(x => x.id === "lav-basica").pricesByType = { suv: 70 };
+const pub6 = RG.publicShopData(st6);
+ok("shop/public inclui pricesByType limpo",
+  pub6.services[0].pricesByType.suv === 70 &&
+  JSON.stringify(pub6.services[1].pricesByType) === "{}");
+ok("booking com vehicleType válido aceito",
+  RG.validateBookingRequest(st6, { ...reqOk, vehicleType: "suv" }, now).ok === true);
+ok("booking sem vehicleType continua aceito (antigo)",
+  RG.validateBookingRequest(st6, reqOk, now).ok === true);
+ok("booking com vehicleType inválido recusado",
+  RG.validateBookingRequest(st6, { ...reqOk, vehicleType: "aviao" }, now).ok === false);
+const ordemSuv = { items: ["lav-basica", "cera"], discount: 0, vehicleType: "suv" };
+ok("total da ordem usa preço do tipo (70+120)", RG.orderTotal(st6, ordemSuv) === 190);
+ok("comissão sobre preço aplicado do tipo (10% de 190)",
+  Math.abs(RG.orderCommission(st6, ordemSuv) - 19) < 0.001);
+const ordemAplicada = { items: ["lav-basica"], discount: 0, vehicleType: "suv", appliedPrices: { "lav-basica": 65 } };
+ok("preço aplicado gravado manda sobre tabela atual",
+  RG.orderItemPrice(st6, ordemAplicada, "lav-basica") === 65 && RG.orderTotal(st6, ordemAplicada) === 65);
+ok("ordem antiga sem tipo/aplicado usa padrão",
+  RG.orderTotal(st6, { items: ["lav-basica"], discount: 0 }) === 50);
+
 console.log(`\n${pass} passaram, ${fail} falharam`);
 process.exit(fail ? 1 : 0);

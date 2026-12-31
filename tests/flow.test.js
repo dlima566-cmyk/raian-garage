@@ -29,6 +29,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("aviso tabela em atualização", txt().includes("Tabela de preços em atualização"));
   ok("sem CNPJ na vitrine", !txt().includes("CNPJ"));
   ok("botão Instalar app na vitrine", !!d.querySelector('[data-action="install-app"]'));
+  ok("vitrine com pílulas de tipo de veículo (6, hatch selecionado)",
+    d.querySelectorAll('[data-action="pub-vehicle-type"]').length === 6 &&
+    d.querySelector('[data-action="pub-vehicle-type"][data-id="hatch"]').classList.contains("selected") &&
+    txt().includes("Tipo do seu veículo") && txt().includes("SUV") && txt().includes("Caminhão"));
   await click('[data-action="install-app"]');
   ok("instalar sem prompt mostra instruções", txt().includes("Adicionar à tela inicial") && txt().includes("Adicionar à Tela de Início"));
   await click('[data-action="modal-close"]');
@@ -37,6 +41,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const freeSlot = d.querySelector(".slot:not([disabled])");
   ok("há horário livre na vitrine", !!freeSlot);
   freeSlot.click(); await sleep(200);
+  d.querySelector("#bk-name").value = "Teste Fluxo";
+  d.querySelector("#bk-whats").value = "84911112222";
+  d.querySelector("#bk-vehicle").value = "Fiat Uno";
+  d.querySelector("#bk-plate").value = "TST1A23";
+  await click('[data-action="pub-vehicle-type"][data-id="suv"]');
+  // re-render apaga os campos: preenche de novo já com o tipo escolhido
+  d.querySelector("#bk-name").value = "Teste Fluxo";
+  d.querySelector("#bk-whats").value = "84911112222";
+  d.querySelector("#bk-vehicle").value = "Fiat Uno";
+  d.querySelector("#bk-plate").value = "TST1A23";
+  const freeSlot2 = d.querySelector(".slot:not([disabled])");
+  freeSlot2.click(); await sleep(200);
   d.querySelector("#bk-name").value = "Teste Fluxo";
   d.querySelector("#bk-whats").value = "84911112222";
   d.querySelector("#bk-vehicle").value = "Fiat Uno";
@@ -70,6 +86,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("contador abre pátio filtrado", txt().includes("Em serviço") && txt().includes("Ver pátio todo"));
   await click('[data-action="tab"][data-id="inicio"]');
   ok("solicitação do cliente chegou pendente", txt().includes("Teste Fluxo"));
+  ok("solicitação guarda tipo do veículo (SUV)", txt().includes("SUV"));
 
   // recusar -> Voltar mantém
   const rejBtn = [...d.querySelectorAll('[data-action="reject-booking"]')]
@@ -153,10 +170,48 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     !!d.querySelector("#svc-desc-lav-basica") &&
     d.querySelector("#svc-desc-lav-basica").value.includes("pretinho nos pneus"));
   d.querySelector("#svc-desc-lav-basica").value = "Descrição editada no teste.";
+  ok("serviço com seção recolhível de preços por tipo (6 campos)",
+    !!d.querySelector("details.prices-by-type") &&
+    ["hatch","sedan","suv","picape","caminhao","moto"]
+      .every(t => !!d.querySelector("#svc-pt-lav-basica-" + t)));
+  d.querySelector("#svc-pt-lav-basica-suv").value = "70";
   await click('[data-action="save-service"][data-id="lav-basica"]');
+  ok("preço SUV salvo e recarregado no campo",
+    d.querySelector("#svc-pt-lav-basica-suv").value === "70" &&
+    txt().includes("1 tipo(s) com preço próprio"));
+  // nova OS: seletor de tipo muda preço e total
+  await click('[data-action="mais"]');
+  await click('[data-action="tab"][data-id="ordens"]');
+  await click('[data-action="new-order"]');
+  ok("nova OS com seletor de tipo e preço padrão no hatch",
+    !!d.querySelector("#no-vehicle-type") &&
+    d.querySelector('.no-item-price[data-id="lav-basica"]').textContent.includes("50"));
+  const typeSel = d.querySelector("#no-vehicle-type");
+  typeSel.value = "suv";
+  typeSel.dispatchEvent(new w.Event("change", { bubbles: true }));
+  await sleep(150);
+  ok("trocar pra SUV atualiza preço do serviço na OS",
+    d.querySelector('.no-item-price[data-id="lav-basica"]').textContent.includes("70"));
+  d.querySelector("#no-name").value = "Cliente Tipo";
+  d.querySelector("#no-vehicle").value = "Jeep Compass";
+  const itemBox = d.querySelector('.no-item[value="lav-basica"]');
+  itemBox.click(); await sleep(150);
+  ok("total da OS pelo tipo (SUV R$ 70)",
+    d.querySelector("#no-total").textContent.includes("70") &&
+    d.querySelector("#no-total").textContent.includes("SUV"));
+  await click('[data-action="create-order"]');
+  await click('[data-action="tab"][data-id="ordens"]'); // pátio estava filtrado
+  ok("ordem criada guarda tipo e total aplicado",
+    txt().includes("Jeep Compass") && txt().includes("SUV") && txt().includes("70"));
   await click('[data-action="logout"]');
   ok("vitrine mostra descrição editada", txt().includes("Descrição editada no teste.") &&
     !txt().includes("Lavagem externa completa com secagem"));
+  await click('[data-action="pub-vehicle-type"][data-id="suv"]');
+  ok("vitrine SUV mostra preço do tipo (70) e resumo",
+    txt().includes("70") && d.querySelector(".booking-summary").textContent.includes("SUV"));
+  await click('[data-action="pub-vehicle-type"][data-id="sedan"]');
+  ok("vitrine sedan sem preço próprio volta ao padrão (50)",
+    d.querySelector(".booking-summary").textContent.includes("50"));
 
   // admin (David): painel de controle, sem área da loja
   await click('[data-action="go-login"]');

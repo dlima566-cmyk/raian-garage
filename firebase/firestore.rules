@@ -49,7 +49,9 @@ service cloud.firestore {
     match /booking_requests/{id} {
       allow create: if
         request.resource.data.keys().hasOnly(
-          ['clientName', 'whatsapp', 'vehicle', 'plate', 'serviceId', 'date', 'time', 'status', 'createdAt']) &&
+          ['clientName', 'whatsapp', 'vehicle', 'plate', 'vehicleType', 'serviceId', 'date', 'time', 'status', 'createdAt']) &&
+        (!('vehicleType' in request.resource.data) ||
+          request.resource.data.vehicleType in ['hatch', 'sedan', 'suv', 'picape', 'caminhao', 'moto']) &&
         request.resource.data.clientName is string &&
         request.resource.data.clientName.size() >= 1 &&
         request.resource.data.clientName.size() <= 80 &&
