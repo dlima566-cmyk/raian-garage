@@ -160,5 +160,36 @@ ok("bloquear põe vencimento 10 dias atrás (passa da carência)",
 ok("renovar depois de bloquear desbloqueia",
   RG.licenseStatus({ expiresAt: RG.renewLicenseDate({ expiresAt: RG.blockedLicenseDate(licNow) }, licNow) }, licNow).status === "ativo");
 
+// checklist de avarias por categorias
+ok("categorias de avaria na ordem da referência",
+  RG.DAMAGE_CATEGORIES.map(c => c.name).join("|") === "Exterior|Interior|Rodas|Vidros" &&
+  RG.DAMAGE_CATEGORIES[0].items.join("|") === "Amassados|Arranhões na lataria|Risco no para-choque|Mancha na pintura" &&
+  RG.DAMAGE_CATEGORIES[3].items.join("|") === "Vidros trincados|Vidro quebrado");
+ok("ordem antiga sem damages abre vazia",
+  RG.damageSummary({ items: {}, notes: "", photos: [] }).count === 0 &&
+  RG.damageSummary(undefined).count === 0 && RG.damageSummary(null).groups.length === 0);
+const ckDmg = { items: {}, notes: "", photos: [] };
+ok("marcar avarias conta e agrupa por categoria",
+  RG.setDamage(ckDmg, "Amassados", true) === 1 &&
+  RG.setDamage(ckDmg, "Vidro quebrado", true) === 2 &&
+  RG.damageSummary(ckDmg).groups.map(g => g.name).join("|") === "Exterior|Vidros");
+ok("desmarcar remove do resumo",
+  RG.setDamage(ckDmg, "Amassados", false) === 1 &&
+  RG.damageSummary(ckDmg).groups[0].name === "Vidros");
+ok("avaria personalizada entra marcada e sem duplicar",
+  RG.addCustomDamage(ckDmg, "  Farol trincado ") === true &&
+  RG.addCustomDamage(ckDmg, "farol trincado") === false &&
+  RG.damageSummary(ckDmg).custom.join() === "Farol trincado" &&
+  RG.damageSummary(ckDmg).count === 2);
+ok("personalizada igual a item padrão marca o padrão",
+  RG.addCustomDamage(ckDmg, "pneus desgastados") === true &&
+  ckDmg.damages["Pneus desgastados"] === true &&
+  RG.damageSummary(ckDmg).custom.length === 1);
+ok("remover personalizada",
+  RG.removeCustomDamage(ckDmg, "Farol trincado") === true &&
+  RG.removeCustomDamage(ckDmg, "Farol trincado") === false &&
+  RG.damageSummary(ckDmg).count === 2);
+ok("personalizada vazia não entra", RG.addCustomDamage(ckDmg, "   ") === false);
+
 console.log(`\n${pass} passaram, ${fail} falharam`);
 process.exit(fail ? 1 : 0);

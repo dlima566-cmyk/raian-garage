@@ -150,6 +150,33 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
   margin-top:8px;box-shadow:0 8px 30px rgba(0,0,0,.5);font-size:.95rem}
 .checkline{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .checkline input{width:22px;height:22px;accent-color:var(--orange)}
+/* checklist de avarias por lugar do carro */
+.damage-card{background:linear-gradient(170deg,rgba(255,122,24,.07),var(--surface) 55%);
+  border:1px solid rgba(255,122,24,.35);border-radius:16px;padding:6px 16px 16px;margin-top:10px;
+  box-shadow:0 0 22px rgba(255,106,0,.14)}
+.damage-cat{color:var(--neon);font-weight:800;font-size:.8rem;letter-spacing:.14em;
+  text-transform:uppercase;margin:18px 0 4px;text-shadow:0 0 12px rgba(255,122,24,.55)}
+.damage-line{display:flex;gap:13px;align-items:center;min-height:52px;padding:8px 2px;
+  margin:0;border-bottom:1px solid rgba(255,122,24,.13);color:var(--text);font-size:1rem;cursor:pointer}
+.damage-line:last-of-type{border-bottom:none}
+.damage-line input[type="checkbox"]{appearance:none;-webkit-appearance:none;flex:none;
+  width:27px;height:27px;padding:0;border:2px solid var(--neon);border-radius:8px;
+  background:rgba(255,122,24,.06);display:grid;place-content:center;cursor:pointer}
+.damage-line input[type="checkbox"]:checked{
+  background:linear-gradient(135deg,#ffb03a,var(--neon) 55%,var(--orange2));
+  box-shadow:0 0 14px rgba(255,106,0,.65)}
+.damage-line input[type="checkbox"]:checked::after{content:"✓";color:#140900;
+  font-size:18px;font-weight:900;line-height:1}
+.damage-line:has(input:checked) span{font-weight:700}
+.damage-box{flex:none;width:27px;height:27px;border-radius:8px;display:grid;place-content:center;
+  background:linear-gradient(135deg,#ffb03a,var(--neon) 55%,var(--orange2));color:#140900;
+  font-size:18px;font-weight:900;box-shadow:0 0 14px rgba(255,106,0,.65)}
+.damage-line.marked{font-weight:700}
+.damage-remove{flex:none;width:40px;height:40px;border-radius:10px;border:1px solid rgba(239,68,68,.5);
+  background:rgba(239,68,68,.10);color:#fca5a5;font-size:1rem}
+.damage-add{display:flex;gap:10px;margin-top:16px}
+.damage-add input{flex:1;min-width:0}
+.damage-add-btn{flex:none;width:54px;padding:0;font-size:1.5rem;font-weight:900}
 .empty{text-align:center;color:var(--muted);padding:28px 12px}
 .print-area{display:none}
 @media print{

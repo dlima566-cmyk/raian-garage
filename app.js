@@ -244,7 +244,52 @@ const RG = (() => {
     return { revenue, counts, todayOrders };
   }
 
-  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, serviceDescription, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, renewLicenseDate, blockedLicenseDate, addDaysIso, dashboardStats };
+  // Checklist de avarias por lugar do carro. Marcações em
+  // checklist.damages ({ "Amassados": true }) e personalizadas em
+  // checklist.customDamages (["Farol trincado"], já marcadas). Ordem antiga
+  // sem esses campos abre vazia — sem migração manual.
+  const DAMAGE_CATEGORIES = [
+    { name: "Exterior", items: ["Amassados", "Arranhões na lataria", "Risco no para-choque", "Mancha na pintura"] },
+    { name: "Interior", items: ["Manchas no estofado", "Painel riscado", "Falta de peça/acessório"] },
+    { name: "Rodas", items: ["Pneus desgastados", "Roda amassada"] },
+    { name: "Vidros", items: ["Vidros trincados", "Vidro quebrado"] }
+  ];
+  function damageSummary(checklist) {
+    const ck = checklist || {};
+    const marked = ck.damages || {};
+    const groups = DAMAGE_CATEGORIES
+      .map(c => ({ name: c.name, items: c.items.filter(i => marked[i]) }))
+      .filter(g => g.items.length);
+    const custom = (Array.isArray(ck.customDamages) ? ck.customDamages : [])
+      .map(x => String(x || "").trim()).filter(Boolean);
+    const count = groups.reduce((a, g) => a + g.items.length, 0) + custom.length;
+    return { groups, custom, count };
+  }
+  function setDamage(checklist, item, checked) {
+    checklist.damages = checklist.damages || {};
+    if (checked) checklist.damages[item] = true; else delete checklist.damages[item];
+    return damageSummary(checklist).count;
+  }
+  // Retorna true se entrou (ou marcou item padrão de mesmo nome).
+  function addCustomDamage(checklist, text) {
+    const t = String(text || "").trim().slice(0, 80);
+    if (!t) return false;
+    const std = DAMAGE_CATEGORIES.flatMap(c => c.items)
+      .find(i => i.toLowerCase() === t.toLowerCase());
+    if (std) { setDamage(checklist, std, true); return true; }
+    checklist.customDamages = Array.isArray(checklist.customDamages) ? checklist.customDamages : [];
+    if (checklist.customDamages.some(x => String(x).toLowerCase() === t.toLowerCase())) return false;
+    checklist.customDamages.push(t);
+    return true;
+  }
+  function removeCustomDamage(checklist, text) {
+    if (!Array.isArray(checklist.customDamages)) return false;
+    const before = checklist.customDamages.length;
+    checklist.customDamages = checklist.customDamages.filter(x => x !== text);
+    return checklist.customDamages.length !== before;
+  }
+
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, serviceDescription, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, renewLicenseDate, blockedLicenseDate, addDaysIso, dashboardStats, DAMAGE_CATEGORIES, damageSummary, setDamage, addCustomDamage, removeCustomDamage };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RG;
@@ -987,6 +1032,11 @@ async function photoUrl(p) {
 async function openOrder(id) {
   const o = state.orders.find(x => x.id === id); if (!o) return;
   o.checklist = o.checklist || { items: {}, notes: "", photos: [] };
+  o.checklist.items = o.checklist.items || {};
+  o.checklist.photos = o.checklist.photos || [];
+  o.checklist.damages = o.checklist.damages || {};
+  o.checklist.customDamages = Array.isArray(o.checklist.customDamages) ? o.checklist.customDamages : [];
+  const dmg = RG.damageSummary(o.checklist);
   const photos = [];
   for (const p of o.checklist.photos) photos.push(await photoUrl(p));
   modal(`<div class="row"><h2 class="grow">🧾 ${esc(o.vehicle)} ${o.plate ? "(" + esc(o.plate) + ")" : ""}</h2>
@@ -998,7 +1048,24 @@ async function openOrder(id) {
     ${CHECK_ITEMS.map(item => `<label class="checkline">
       <input type="checkbox" data-check="${esc(item)}" data-order="${o.id}" ${o.checklist.items[item] ? "checked" : ""}>
       <span class="grow">${esc(item)}</span></label>`).join("")}
-    <label>Observações / avarias</label>
+    <div class="row" style="margin-top:20px">
+      <h2 class="grow" style="margin:0">🔍 Checklist de avarias</h2>
+      <span class="badge orange" id="ck-damage-count">${dmg.count ? "⚠️ " + dmg.count + (dmg.count === 1 ? " avaria" : " avarias") : "Nenhuma avaria"}</span>
+    </div>
+    <p class="small muted">Marque o que o carro já tinha na entrada, por lugar do carro.</p>
+    <div class="damage-card">
+    ${RG.DAMAGE_CATEGORIES.map(cat => `
+      <p class="damage-cat">${esc(cat.name)}</p>
+      ${cat.items.map(item => `<label class="damage-line">
+        <input type="checkbox" class="dmg-check" data-damage="${esc(item)}" ${o.checklist.damages[item] ? "checked" : ""}>
+        <span class="grow">${esc(item)}</span></label>`).join("")}`).join("")}
+      <div id="ck-custom-list"></div>
+      <div class="damage-add">
+        <input id="ck-damage-custom" maxlength="80" placeholder="Adicionar avaria personalizada">
+        <button class="btn damage-add-btn" id="ck-damage-add" aria-label="Adicionar avaria personalizada">+</button>
+      </div>
+    </div>
+    <label>Observações</label>
     <textarea id="ck-notes" rows="3" placeholder="Ex.: risco no para-choque traseiro">${esc(o.checklist.notes || "")}</textarea>
     <h2>📸 Fotos do checklist</h2>
     <p class="small muted">Foto tirada na hora, pela câmera — prova do estado do carro na entrada.</p>
@@ -1016,6 +1083,49 @@ async function openOrder(id) {
   document.querySelectorAll("[data-check]").forEach(el => el.addEventListener("change", async () => {
     o.checklist.items[el.dataset.check] = el.checked; await save();
   }));
+  const updateDamageCount = () => {
+    const n = RG.damageSummary(o.checklist).count;
+    const badge = $("#ck-damage-count");
+    if (badge) badge.textContent = n ? "⚠️ " + n + (n === 1 ? " avaria" : " avarias") : "Nenhuma avaria";
+  };
+  const renderCustomDamages = () => {
+    const box = $("#ck-custom-list"); if (!box) return;
+    box.innerHTML = o.checklist.customDamages.length
+      ? `<p class="damage-cat">Outras avarias</p>` + o.checklist.customDamages.map(t => `
+        <div class="damage-line marked">
+          <span class="damage-box" aria-hidden="true">✓</span>
+          <span class="grow">${esc(t)}</span>
+          <button class="damage-remove" data-remove-damage="${esc(t)}" aria-label="Remover avaria ${esc(t)}">✕</button>
+        </div>`).join("")
+      : "";
+    box.querySelectorAll("[data-remove-damage]").forEach(btn =>
+      btn.addEventListener("click", async () => {
+        RG.removeCustomDamage(o.checklist, btn.dataset.removeDamage);
+        renderCustomDamages(); updateDamageCount(); await save();
+      }));
+  };
+  renderCustomDamages();
+  document.querySelectorAll(".dmg-check").forEach(el => el.addEventListener("change", async () => {
+    RG.setDamage(o.checklist, el.dataset.damage, el.checked);
+    updateDamageCount(); await save();
+  }));
+  const addCustom = async () => {
+    const inp = $("#ck-damage-custom");
+    if (!RG.addCustomDamage(o.checklist, inp.value)) {
+      if (inp.value.trim()) toast("Essa avaria já está na lista.");
+      return;
+    }
+    inp.value = "";
+    // Se o texto era um item padrão, reflete no checkbox dele.
+    document.querySelectorAll(".dmg-check").forEach(el =>
+      el.checked = !!o.checklist.damages[el.dataset.damage]);
+    renderCustomDamages(); updateDamageCount(); await save();
+    toast("Avaria registrada ✅");
+  };
+  $("#ck-damage-add").addEventListener("click", addCustom);
+  $("#ck-damage-custom").addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); addCustom(); }
+  });
   $("#ck-photo").addEventListener("change", e => handlePhoto(o, e.target.files[0]));
 }
 async function handlePhoto(order, file) {
@@ -1075,6 +1185,15 @@ async function printOrder(id) {
     ${o.items.map(i => { const sv = svcById(i) || {}; return `<tr><td>${esc(sv.name || "")}</td><td class="num">${money(sv.price)}</td></tr>`; }).join("")}
     ${o.discount ? `<tr><td>Desconto</td><td class="num">− ${money(o.discount)}</td></tr>` : ""}
     <tr><td><b>Total</b></td><td class="num"><b>${money(orderTotal(state, o))}</b></td></tr></table>
+    ${(() => { const d = RG.damageSummary(o.checklist);
+      return `<h2 style="margin:20px 0 8px">Checklist de avarias${d.count ? " (" + d.count + ")" : ""}</h2>` +
+        (d.count
+          ? d.groups.map(g => `<p style="margin:8px 0 2px"><b>${esc(g.name.toUpperCase())}</b></p>
+              <ul style="margin:0 0 6px 20px">${g.items.map(i => `<li>☑ ${esc(i)}</li>`).join("")}</ul>`).join("") +
+            (d.custom.length ? `<p style="margin:8px 0 2px"><b>OUTRAS AVARIAS</b></p>
+              <ul style="margin:0 0 6px 20px">${d.custom.map(i => `<li>☑ ${esc(i)}</li>`).join("")}</ul>` : "")
+          : `<p>Nenhuma avaria registrada na entrada.</p>`);
+    })()}
     ${o.checklist && o.checklist.notes ? `<p style="margin-top:14px"><b>Observações do checklist:</b> ${esc(o.checklist.notes)}</p>` : ""}
     ${printPhotos.length ? `<h2 style="margin:20px 0 8px">Fotos do checklist</h2><div class="photos">${printPhotos.map(u => `<img src="${u}" alt="Foto do checklist">`).join("")}</div>` : ""}
     <p style="margin-top:28px">Assinatura: ___________________________________</p>`;

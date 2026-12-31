@@ -97,9 +97,43 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const file = d.querySelector("#ck-photo");
   ok("checklist só câmera (capture=environment)", !!file && file.getAttribute("capture") === "environment");
   ok("sem opção de galeria", !txt().toLowerCase().includes("galeria"));
+  // checklist de avarias por categorias
+  ok("avarias separadas por lugar do carro",
+    txt().includes("Checklist de avarias") &&
+    [...d.querySelectorAll(".damage-cat")].map(e => e.textContent).join("|") === "Exterior|Interior|Rodas|Vidros" &&
+    txt().includes("Arranhões na lataria") && txt().includes("Falta de peça/acessório") &&
+    txt().includes("Pneus desgastados") && txt().includes("Vidro quebrado") &&
+    d.querySelector("#ck-damage-count").textContent.includes("Nenhuma avaria"));
+  const dmgBox = name => d.querySelector(`.dmg-check[data-damage="${name}"]`);
+  dmgBox("Amassados").click(); await sleep(250);
+  dmgBox("Vidro quebrado").click(); await sleep(250);
+  ok("marcar avarias atualiza contador",
+    dmgBox("Amassados").checked && dmgBox("Vidro quebrado").checked &&
+    d.querySelector("#ck-damage-count").textContent.includes("2 avarias"));
+  d.querySelector("#ck-damage-custom").value = "Farol trincado";
+  await click("#ck-damage-add");
+  ok("avaria personalizada entra marcada",
+    txt().includes("Outras avarias") && txt().includes("Farol trincado") &&
+    d.querySelector("#ck-damage-count").textContent.includes("3 avarias"));
+  // sair e voltar: marcações persistem
+  await click('[data-action="modal-close"]');
+  await click('[data-action="open-order"]');
+  ok("avarias persistem ao sair e voltar",
+    d.querySelector('.dmg-check[data-damage="Amassados"]').checked &&
+    d.querySelector('.dmg-check[data-damage="Vidro quebrado"]').checked &&
+    txt().includes("Farol trincado") &&
+    d.querySelector("#ck-damage-count").textContent.includes("3 avarias"));
+  await click('[data-remove-damage="Farol trincado"]');
+  ok("remover personalizada atualiza contador",
+    !txt().includes("Farol trincado") &&
+    d.querySelector("#ck-damage-count").textContent.includes("2 avarias"));
   await click('[data-action="print-order"]');
   const pa = d.querySelector(".print-area");
   ok("PDF/impressão com logo e loja", !!pa && pa.innerHTML.includes("assets/logo.svg") && pa.textContent.includes("Raian Garage") && w.__printed);
+  ok("PDF com avarias agrupadas por categoria",
+    pa.textContent.includes("Checklist de avarias (2)") &&
+    pa.textContent.includes("EXTERIOR") && pa.textContent.includes("Amassados") &&
+    pa.textContent.includes("VIDROS") && pa.textContent.includes("Vidro quebrado"));
 
   // logout + Raian vê Config
   await click('[data-action="modal-close"]');
