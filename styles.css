@@ -71,15 +71,22 @@ h1{font-size:1.35rem} h2{font-size:1.1rem;margin:18px 0 10px} h3{font-size:1rem}
   border-radius:50%;background:linear-gradient(135deg,var(--neon),var(--orange2));color:#140900;
   font-size:.95rem;font-weight:900;box-shadow:var(--glow)}
 .services{display:grid;gap:10px;margin-top:14px}
-.service-card{display:flex;gap:13px;align-items:center;text-align:left;width:100%;min-height:72px;
+.service-card{width:100%;min-height:72px;
   background:linear-gradient(160deg,#161616,var(--surface));border:1.5px solid rgba(255,122,24,.28);
   border-radius:18px;padding:14px 16px;color:var(--text)}
-.service-card:active{transform:scale(.99)}
+.service-main{display:flex;gap:13px;align-items:center;text-align:left;width:100%;
+  background:none;border:none;padding:0;color:inherit}
+.service-main:active{transform:scale(.99)}
 .service-ico{display:flex;align-items:center;justify-content:center;width:48px;height:48px;flex:0 0 auto;
   border-radius:14px;background:rgba(255,122,24,.14);border:1px solid rgba(255,122,24,.35);font-size:1.4rem}
 .service-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.service-desc{color:var(--muted);font-size:.82rem;line-height:1.35}
+.service-desc{color:var(--muted);font-size:.82rem;line-height:1.45;overflow-wrap:anywhere}
+.service-desc.expanded{white-space:pre-line}
+.service-desc-toggle{display:block;margin:8px 0 0 61px;padding:6px 2px;background:none;border:none;
+  color:var(--neon);font-size:.82rem;font-weight:800;text-shadow:0 0 12px rgba(255,122,24,.45)}
 textarea{resize:vertical;min-height:52px}
+textarea.svc-desc-input{min-height:144px;line-height:1.5}
+.char-count{text-align:right;color:var(--muted);font-size:.78rem;margin-top:5px}
 .service-card.selected{border-color:var(--neon);background:linear-gradient(160deg,rgba(255,122,24,.16),var(--surface));
   box-shadow:0 0 0 1.5px var(--neon),0 0 22px rgba(255,106,0,.5),0 0 52px rgba(255,94,0,.22)}
 .service-card.selected .service-ico{background:linear-gradient(135deg,var(--neon),var(--orange2));box-shadow:var(--glow)}

@@ -178,13 +178,26 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("tela de serviços com textarea de descrição",
     !!d.querySelector("#svc-desc-lav-basica") &&
     d.querySelector("#svc-desc-lav-basica").value.includes("pretinho nos pneus"));
-  d.querySelector("#svc-desc-lav-basica").value = "Descrição editada no teste.";
+  const longDesc = ("Descrição editada no teste. " + "detalhe ".repeat(300))
+    .slice(0, 2000 - " FIM-DESCRICAO".length) + " FIM-DESCRICAO";
+  const descBox = d.querySelector("#svc-desc-lav-basica");
+  descBox.value = longDesc;
+  descBox.dispatchEvent(new w.Event("input", { bubbles: true }));
+  ok("descrição aceita 2000 caracteres com contador (editar e novo serviço)",
+    longDesc.length === 2000 && descBox.getAttribute("maxlength") === "2000" &&
+    d.querySelector("#svc-desc-count-lav-basica").textContent === "2000/2000" &&
+    d.querySelector("#ns-desc").getAttribute("maxlength") === "2000" &&
+    d.querySelector("#ns-desc-count").textContent === "0/2000");
   ok("serviço com seção recolhível de preços por tipo (6 campos)",
     !!d.querySelector("details.prices-by-type") &&
     ["hatch","sedan","suv","picape","caminhao","moto"]
       .every(t => !!d.querySelector("#svc-pt-lav-basica-" + t)));
   d.querySelector("#svc-pt-lav-basica-suv").value = "70";
   await click('[data-action="save-service"][data-id="lav-basica"]');
+  ok("descrição de 2000 salva sem truncar",
+    d.querySelector("#svc-desc-lav-basica").value.length === 2000 &&
+    d.querySelector("#svc-desc-lav-basica").value.includes("FIM-DESCRICAO") &&
+    d.querySelector("#svc-desc-count-lav-basica").textContent === "2000/2000");
   ok("preço SUV salvo e recarregado no campo",
     d.querySelector("#svc-pt-lav-basica-suv").value === "70" &&
     txt().includes("1 tipo(s) com preço próprio"));
@@ -213,8 +226,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok("ordem criada guarda tipo e total aplicado",
     txt().includes("Jeep Compass") && txt().includes("SUV") && txt().includes("70"));
   await click('[data-action="logout"]');
-  ok("vitrine mostra descrição editada", txt().includes("Descrição editada no teste.") &&
+  ok("vitrine resume descrição longa com Ver mais",
+    txt().includes("Descrição editada no teste.") && !txt().includes("FIM-DESCRICAO") &&
+    !!d.querySelector('[data-action="pub-desc-toggle"][data-id="lav-basica"]') &&
+    txt().includes("Ver mais") &&
     !txt().includes("Lavagem externa completa com secagem"));
+  await click('[data-action="pub-desc-toggle"][data-id="lav-basica"]');
+  ok("Ver mais expande a descrição completa na vitrine",
+    txt().includes("FIM-DESCRICAO") && txt().includes("Ver menos"));
+  await click('[data-action="pub-desc-toggle"][data-id="lav-basica"]');
+  ok("Ver menos recolhe a descrição na vitrine",
+    !txt().includes("FIM-DESCRICAO") && txt().includes("Ver mais"));
   await click('[data-action="pub-vehicle-type"][data-id="suv"]');
   ok("vitrine SUV mostra preço do tipo (70) e resumo",
     txt().includes("70") && d.querySelector(".booking-summary").textContent.includes("SUV"));

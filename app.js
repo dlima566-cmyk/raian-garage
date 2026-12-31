@@ -32,9 +32,23 @@ const RG = (() => {
     "plasticos": "Revitaliza e protege plásticos e borrachas contra o sol.",
     "interna": "Higienização completa de bancos, carpetes, teto e painel."
   };
+  const SERVICE_DESCRIPTION_MAX = 2000;
   const serviceDescription = svc => !svc ? ""
     : (svc.description === null || svc.description === undefined
         ? (DEFAULT_DESCRIPTIONS[svc.id] || "") : String(svc.description));
+  // Salva a descrição completa até o limite (2000); só corta o que passar disso.
+  const cleanServiceDescription = value =>
+    String(value ?? "").trim().slice(0, SERVICE_DESCRIPTION_MAX);
+  // Resumo elegante pra vitrine: descrição longa aparece resumida e o
+  // cliente expande com "Ver mais" (texto completo continua salvo/publicado).
+  function serviceDescriptionPreview(svc, max = 180) {
+    const full = serviceDescription(svc);
+    if (full.length <= max) return { text: full, truncated: false };
+    const flat = full.replace(/\s+/g, " ").trim();
+    const cut = flat.slice(0, max + 1);
+    const at = cut.lastIndexOf(" ");
+    return { text: (at > 80 ? cut.slice(0, at) : flat.slice(0, max)).trimEnd() + "…", truncated: true };
+  }
   // Preços por tipo de veículo: o dono preenche só os tipos que quiser
   // (service.pricesByType); tipo sem preço próprio usa o preço padrão.
   // Estado antigo sem o campo funciona (tudo no padrão).
@@ -323,14 +337,14 @@ const RG = (() => {
     return checklist.customDamages.length !== before;
   }
 
-  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, serviceDescription, VEHICLE_TYPES, vehicleTypeLabel, cleanPricesByType, priceFor, orderItemPrice, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, renewLicenseDate, blockedLicenseDate, addDaysIso, dashboardStats, DAMAGE_CATEGORIES, damageSummary, setDamage, addCustomDamage, removeCustomDamage };
+  return { toMin, toHHMM, uid, money, esc, defaultSettings, seedServices, serviceDescription, SERVICE_DESCRIPTION_MAX, cleanServiceDescription, serviceDescriptionPreview, VEHICLE_TYPES, vehicleTypeLabel, cleanPricesByType, priceFor, orderItemPrice, seedState, occupancy, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, publicShopData, validateBookingRequest, licenseStatus, renewLicenseDate, blockedLicenseDate, addDaysIso, dashboardStats, DAMAGE_CATEGORIES, damageSummary, setDamage, addCustomDamage, removeCustomDamage };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RG;
 
 // ---------- app (navegador) ----------
 if (typeof window !== "undefined" && typeof document !== "undefined") {
-const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, serviceDescription, VEHICLE_TYPES, vehicleTypeLabel, priceFor } = RG;
+const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, serviceDescription, SERVICE_DESCRIPTION_MAX, cleanServiceDescription, serviceDescriptionPreview, VEHICLE_TYPES, vehicleTypeLabel, priceFor } = RG;
 const CFG = window.RAIAN_CONFIG || {};
 let FB_ON = false, fb = null; // ligado no init, só se config.js estiver preenchido
 let publicError = false;      // vitrine não carregou do Firebase => plano B WhatsApp
@@ -360,7 +374,7 @@ let state = null;          // estado completo (interno) ou público (vitrine)
 let user = null;           // {name, role: 'dono'|'socio'|'admin', email?}
 let view = "public";       // public | login | app | admin
 let tab = "inicio";
-let pub = { serviceId: null, date: null, time: null, vehicleType: "hatch" };
+let pub = { serviceId: null, date: null, time: null, vehicleType: "hatch", expandedDescriptions: [] };
 let dashPeriod = "hoje";   // hoje | ontem | 7dias
 let dashHide = false;      // olho do faturamento
 let patioFilter = null;    // parafazer | servico | concluido | pago
@@ -579,12 +593,20 @@ function renderPublic() {
     <h2 class="step-title"><span class="step-num">2</span>Escolha o serviço</h2>
     ${s.priceNotice ? `<p class="small muted">Tabela de preços em atualização — confirme o valor final pelo WhatsApp.</p>` : ""}
     <div class="services">
-      ${state.services.filter(x => x.active).map(x => `
-        <button class="service-card ${pub.serviceId === x.id ? "selected" : ""}" data-action="pub-service" data-id="${x.id}">
-          <span class="service-ico">${svcIco[x.id] || "✨"}</span>
-          <span class="service-info"><b>${esc(x.name)}</b>${serviceDescription(x) ? `<span class="service-desc">${esc(serviceDescription(x))}</span>` : ""}<span class="muted small">⏱ ${x.durationMin >= 60 ? (x.durationMin / 60) + "h" : x.durationMin + "min"}</span></span>
-          <span class="price">${money(priceFor(x, pub.vehicleType))}</span>
-        </button>`).join("")}
+      ${state.services.filter(x => x.active).map(x => {
+        const desc = serviceDescription(x);
+        const preview = serviceDescriptionPreview(x);
+        const expanded = pub.expandedDescriptions.includes(x.id);
+        return `
+        <article class="service-card ${pub.serviceId === x.id ? "selected" : ""}">
+          <button class="service-main" data-action="pub-service" data-id="${x.id}" aria-pressed="${pub.serviceId === x.id}">
+            <span class="service-ico">${svcIco[x.id] || "✨"}</span>
+            <span class="service-info"><b>${esc(x.name)}</b>${desc ? `<span class="service-desc${expanded ? " expanded" : ""}">${esc(expanded ? desc : preview.text)}</span>` : ""}<span class="muted small">⏱ ${x.durationMin >= 60 ? (x.durationMin / 60) + "h" : x.durationMin + "min"}</span></span>
+            <span class="price">${money(priceFor(x, pub.vehicleType))}</span>
+          </button>
+          ${preview.truncated ? `<button class="service-desc-toggle" data-action="pub-desc-toggle" data-id="${x.id}" aria-expanded="${expanded}">${expanded ? "Ver menos" : "Ver mais"}</button>` : ""}
+        </article>`;
+      }).join("")}
     </div>
     <h2 class="step-title"><span class="step-num">3</span>Escolha o dia</h2>
     <div class="days">
@@ -1011,7 +1033,8 @@ const VIEWS = {
         <div><label>Comissão % (vazio = geral)</label><input id="svc-com-${sv.id}" inputmode="decimal" value="${sv.commission ?? ""}"></div>
         <div><label>Nome</label><input id="svc-name-${sv.id}" value="${esc(sv.name)}"></div></div>
       <label>Descrição (aparece na vitrine)</label>
-      <textarea id="svc-desc-${sv.id}" rows="2" maxlength="160" placeholder="Breve descrição do serviço">${esc(serviceDescription(sv))}</textarea>
+      <textarea class="svc-desc-input" id="svc-desc-${sv.id}" rows="6" maxlength="${SERVICE_DESCRIPTION_MAX}" data-desc-count="svc-desc-count-${sv.id}" placeholder="Descrição do serviço (até ${SERVICE_DESCRIPTION_MAX} caracteres)">${esc(serviceDescription(sv))}</textarea>
+      <div class="char-count" id="svc-desc-count-${sv.id}">${serviceDescription(sv).length}/${SERVICE_DESCRIPTION_MAX}</div>
       ${pricesByTypeFields("svc-pt-" + sv.id, sv)}
       <div class="row" style="margin-top:12px">
         <button class="btn small grow" data-action="save-service" data-id="${sv.id}">Salvar</button>
@@ -1019,7 +1042,8 @@ const VIEWS = {
     </div>`).join("")}
     ${isOwner() ? `<h2>Novo serviço</h2><div class="card booking-card">
       <label>Nome</label><input id="ns-name">
-      <label>Descrição (opcional, aparece na vitrine)</label><textarea id="ns-desc" rows="2" maxlength="160" placeholder="Breve descrição do serviço"></textarea>
+      <label>Descrição (opcional, aparece na vitrine)</label><textarea class="svc-desc-input" id="ns-desc" rows="6" maxlength="${SERVICE_DESCRIPTION_MAX}" data-desc-count="ns-desc-count" placeholder="Descrição do serviço (até ${SERVICE_DESCRIPTION_MAX} caracteres)"></textarea>
+      <div class="char-count" id="ns-desc-count">0/${SERVICE_DESCRIPTION_MAX}</div>
       <label>Preço (R$)</label><input id="ns-price" inputmode="decimal">
       <label>Duração (min)</label><input id="ns-dur" inputmode="numeric" value="60">
       ${pricesByTypeFields("ns-pt", null)}
@@ -1339,6 +1363,12 @@ document.addEventListener("click", async e => {
   if (bootRefreshing && view === "app" && !["tab", "mais", "logout", "install-app"].includes(a))
     return toast("Atualizando dados… só um instante.");
   if (a === "pub-vehicle-type") { pub.vehicleType = id; return renderPublic(); }
+  if (a === "pub-desc-toggle") {
+    pub.expandedDescriptions = pub.expandedDescriptions.includes(id)
+      ? pub.expandedDescriptions.filter(x => x !== id)
+      : [...pub.expandedDescriptions, id];
+    return renderPublic();
+  }
   if (a === "pub-service") { pub.serviceId = id; pub.time = null; return renderPublic(); }
   if (a === "pub-day") { pub.date = id; pub.time = null; return renderPublic(); }
   if (a === "pub-time") { pub.time = id; return renderPublic(); }
@@ -1504,7 +1534,7 @@ document.addEventListener("click", async e => {
   if (a === "save-service") {
     const sv = svcById(id);
     sv.name = $("#svc-name-" + id).value.trim() || sv.name;
-    sv.description = $("#svc-desc-" + id).value.trim();
+    sv.description = cleanServiceDescription($("#svc-desc-" + id).value);
     sv.price = Number($("#svc-price-" + id).value.replace(",", ".")) || sv.price;
     sv.durationMin = Number($("#svc-dur-" + id).value) || sv.durationMin;
     const com = $("#svc-com-" + id).value.trim();
@@ -1515,7 +1545,7 @@ document.addEventListener("click", async e => {
   if (a === "toggle-service") { const sv = svcById(id); sv.active = !sv.active; await save(); renderApp(); return; }
   if (a === "add-service") {
     const name = $("#ns-name").value.trim(); if (!name) return toast("Informe o nome do serviço.");
-    state.services.push({ id: uid(), name, description: $("#ns-desc").value.trim(), price: Number($("#ns-price").value.replace(",", ".")) || 0,
+    state.services.push({ id: uid(), name, description: cleanServiceDescription($("#ns-desc").value), price: Number($("#ns-price").value.replace(",", ".")) || 0,
       durationMin: Number($("#ns-dur").value) || 60, active: true, commission: null,
       pricesByType: readPricesByType("ns-pt") });
     await save(); renderApp(); toast("Serviço adicionado ✅"); return;
@@ -1557,6 +1587,10 @@ document.addEventListener("click", async e => {
   }
 });
 document.addEventListener("input", e => {
+  if (e.target.dataset && e.target.dataset.descCount) {
+    const counter = document.getElementById(e.target.dataset.descCount);
+    if (counter) counter.textContent = e.target.value.length + "/" + SERVICE_DESCRIPTION_MAX;
+  }
   if (e.target.dataset && e.target.dataset.input === "cli-search")
     $("#cli-list").innerHTML = clientList(e.target.value);
   if (e.target.id === "no-discount") updateNewOrderPrices();

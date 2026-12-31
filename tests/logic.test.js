@@ -146,6 +146,22 @@ const pub5 = RG.publicShopData(st5);
 ok("shop/public inclui description com fallback",
   pub5.services[0].description === "Lavagem externa completa com secagem e pretinho nos pneus." &&
   pub5.services[1].description === "Descrição editada pelo dono.");
+// descrição longa: limite de 2000, salva/publica completa e vitrine resume
+const desc2000 = "a".repeat(2000);
+ok("limite da descrição é 2000 caracteres", RG.SERVICE_DESCRIPTION_MAX === 2000);
+ok("descrição de 2000 salva sem truncar",
+  RG.cleanServiceDescription("  " + desc2000 + "  ") === desc2000 &&
+  RG.cleanServiceDescription(desc2000 + "extra").length === 2000);
+const stLong = RG.seedState(now);
+stLong.services[0].description = desc2000;
+ok("shop/public inclui descrição completa de 2000",
+  RG.publicShopData(stLong).services[0].description === desc2000);
+const previewLong = RG.serviceDescriptionPreview(stLong.services[0]);
+ok("vitrine resume descrição longa com reticências",
+  previewLong.truncated && previewLong.text.length <= 181 && previewLong.text.endsWith("…"));
+ok("descrição curta não é resumida",
+  RG.serviceDescriptionPreview({ description: "Curta." }).text === "Curta." &&
+  !RG.serviceDescriptionPreview({ description: "Curta." }).truncated);
 
 // controle do admin: renovar +30 e bloquear
 ok("renovar válido soma 30 do vencimento (não perde dias)",
