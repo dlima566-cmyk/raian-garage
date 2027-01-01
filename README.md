@@ -4,8 +4,11 @@ Sistema de gestão da loja + link público de agendamento.
 Site estático (sem build) para **GitHub Pages** + backend gratuito **Firebase**
 (Google, plano Spark — não pausa por falta de uso).
 
-Sem configuração no `config.js`, o app abre em **MODO DEMONSTRAÇÃO**:
-dados de exemplo só no aparelho, login `raian` / `ruan`, senha `demo123`.
+**MODO DEMONSTRAÇÃO só com `?demo=1`** na URL: dados de exemplo só no
+aparelho, login `raian` / `ruan`, senha `demo123`. Sem isso o app é sempre
+o sistema real — se o `config.js` falhar, usa a config embutida de reserva
+no `app.js`; se o SDK do Firebase não carregar (rede/CDN), mostra tela de
+erro de conexão com "Tentar de novo", nunca dados de exemplo.
 Com a configuração do Firebase preenchida, vira o sistema real:
 login da equipe, dados salvos na nuvem, vitrine pública e fotos do checklist.
 
@@ -111,7 +114,7 @@ vê financeiro, relatórios, metas e comissões, sem a aba Config.
 | Arquivo | O quê |
 |---|---|
 | `index.html`, `styles.css`, `app.js` | o sistema inteiro (vitrine + área da loja) |
-| `config.js` | `firebaseConfig` (editar sem rebuild; vazio = demonstração) |
+| `config.js` | `firebaseConfig` (editar sem rebuild; se falhar, vale a reserva embutida no app.js) |
 | `firebase/firestore.rules` | regras de segurança do banco (colar no console) |
 | `assets/` | logo e ícones |
 | `manifest.webmanifest`, `sw.js` | instalar na tela inicial (PWA) + cache |

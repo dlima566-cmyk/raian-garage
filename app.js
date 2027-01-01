@@ -1,7 +1,8 @@
 "use strict";
-/* Raian Garage — app standalone (GitHub Pages + Firebase).
-   Sem config no config.js => MODO DEMONSTRAÇÃO (localStorage, login demo).
-   Com Firebase => Auth + Firestore (fotos comprimidas na coleção photos). Ver README.md. */
+/* Raian Garage — app standalone (Firebase Hosting + Auth + Firestore).
+   MODO DEMONSTRAÇÃO só com ?demo=1 explícito na URL. Sem isso, o app é
+   sempre o sistema real: se o config.js falhar, usa a config embutida de
+   reserva; se o SDK não carregar, mostra erro de conexão (nunca demo). */
 
 // ---------- lógica pura (testável em Node) ----------
 const RG = (() => {
@@ -345,22 +346,49 @@ if (typeof module !== "undefined" && module.exports) module.exports = RG;
 // ---------- app (navegador) ----------
 if (typeof window !== "undefined" && typeof document !== "undefined") {
 const { esc, money, uid, daySlots, orderTotal, orderCommission, waLink, fmtWhats, fmtDate, iso, serviceDescription, SERVICE_DESCRIPTION_MAX, cleanServiceDescription, serviceDescriptionPreview, VEHICLE_TYPES, vehicleTypeLabel, priceFor } = RG;
-const CFG = window.RAIAN_CONFIG || {};
-let FB_ON = false, fb = null; // ligado no init, só se config.js estiver preenchido
+// Demonstração NUNCA por falha: só com ?demo=1 explícito (testes/apresentação).
+const DEMO_MODE = new URLSearchParams(window.location.search).get("demo") === "1";
+// Config pública de reserva (mesmos valores do config.js): se o config.js
+// não carregar ou vier vazio, o sistema real continua de pé. Quem protege
+// os dados são as regras do Firestore, não esta config.
+const FALLBACK_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBVUdYNT8kbrYBYD3x_g3McE-nECQFXO8o",
+  authDomain: "raian-garage.firebaseapp.com",
+  projectId: "raian-garage",
+  storageBucket: "raian-garage.firebasestorage.app",
+  messagingSenderId: "276799417573",
+  appId: "1:276799417573:web:de3c6aa2dc5bd50b4eb80c"
+};
+const validFirebaseConfig = c => !!(c && c.apiKey && c.projectId &&
+  !/COLE|SEU[-_]/i.test(String(c.apiKey) + String(c.projectId)));
+const CFG = { firebaseConfig: validFirebaseConfig((window.RAIAN_CONFIG || {}).firebaseConfig)
+  ? window.RAIAN_CONFIG.firebaseConfig : FALLBACK_FIREBASE_CONFIG };
+// FB_ON = sistema real (tudo que não é ?demo=1). fb só existe depois que o
+// SDK carrega; falha de rede vira tela de erro, jamais dados de exemplo.
+let FB_ON = !DEMO_MODE, fb = null;
 let publicError = false;      // vitrine não carregou do Firebase => plano B WhatsApp
 let license = null;           // shop/license (validade); null = sem doc => ativo
-const fbConfigured = () => {
-  const c = CFG.firebaseConfig || {};
-  return !!(c.apiKey && c.projectId && !/COLE|SEU[-_]/i.test(c.apiKey + c.projectId));
-};
-async function loadFirebase() {
+async function loadFirebase(attempt) {
   const V = "10.14.1", B = "https://www.gstatic.com/firebasejs/" + V + "/";
+  // Nas retentativas, query nova pra não reaproveitar import que já falhou.
+  const q = attempt > 1 ? "?retry=" + attempt : "";
   const [appM, authM, fsM] = await Promise.all([
-    import(B + "firebase-app.js"), import(B + "firebase-auth.js"),
-    import(B + "firebase-firestore.js")
+    import(B + "firebase-app.js" + q), import(B + "firebase-auth.js" + q),
+    import(B + "firebase-firestore.js" + q)
   ]);
   const app = appM.initializeApp(CFG.firebaseConfig);
   fb = { auth: authM.getAuth(app), db: fsM.getFirestore(app), authM, fsM };
+}
+async function loadFirebaseWithRetry() {
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try { await loadFirebase(attempt); return; }
+    catch (e) {
+      lastError = e;
+      if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 900));
+    }
+  }
+  throw lastError || new Error("SDK do Firebase não carregou");
 }
 const DEMO_KEY = "raian-garage-demo-v1";
 const DEMO_USERS = {
@@ -405,6 +433,19 @@ function cacheSaveInternal() {
   cacheWrite(CACHE_LAST_VIEW_KEY, "app");
 }
 function hideBoot() { const el = document.getElementById("boot-splash"); if (el) el.remove(); }
+// Falha de conexão/SDK no sistema real: erro amigável, nunca demonstração.
+function renderBootError() {
+  hideBoot(); bootRefreshing = false; view = "error";
+  appEl().innerHTML = `
+  <div class="wrap" style="max-width:440px">
+    <div class="hero"><img src="assets/logo.svg" alt="Raian Garage"><h1>Raian Garage</h1></div>
+    <div class="card" style="text-align:center">
+      <h2>Sem conexão com o sistema</h2>
+      <p style="margin:12px 0">Verifique a internet do aparelho e tente de novo. Seus dados estão salvos e nada foi alterado.</p>
+      <p style="margin-top:16px"><button class="btn block" data-action="boot-retry">Tentar de novo</button></p>
+    </div>
+  </div>`;
+}
 
 
 const $ = sel => document.querySelector(sel);
@@ -568,7 +609,7 @@ function renderPublic() {
   const dow = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
   const svcIco = { "lav-basica": "🚿", "lav-premium": "🫧", "cera": "✨", "plasticos": "🛡️", "interna": "🧽" };
   appEl().innerHTML = `
-  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho. Configure o Firebase (README) para uso real.</div>`}
+  ${DEMO_MODE ? `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho (?demo=1).</div>` : ""}
   <div class="wrap">
     <div class="hero">
       <div class="hero-logo"><img src="assets/logo.svg" alt="Raian Garage"></div>
@@ -675,12 +716,12 @@ async function submitBooking() {
 function renderLogin() {
   hideBoot();
   appEl().innerHTML = `
-  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — usuários demo: raian / ruan, senha demo123</div>`}
+  ${DEMO_MODE ? `<div class="demo-banner">MODO DEMONSTRAÇÃO — usuários demo: raian / ruan, senha demo123</div>` : ""}
   <div class="wrap" style="max-width:440px">
     <div class="hero"><img src="assets/logo.svg" alt="Raian Garage"><h1>Área da loja</h1></div>
     <div class="card">
-      <label>${FB_ON ? "E-mail" : "Usuário"}</label>
-      <input id="li-user" autocomplete="username" placeholder="${FB_ON ? "raian@exemplo.com" : "raian ou ruan"}">
+      <label>${DEMO_MODE ? "Usuário" : "E-mail"}</label>
+      <input id="li-user" autocomplete="username" placeholder="${DEMO_MODE ? "raian ou ruan" : "raian@exemplo.com"}">
       <label>Senha</label>
       <div class="pass-wrap">
         <input id="li-pass" type="password" autocomplete="current-password">
@@ -694,7 +735,8 @@ function renderLogin() {
 }
 async function doLogin() {
   const u = $("#li-user").value.trim().toLowerCase(), p = $("#li-pass").value;
-  if (!FB_ON) {
+  if (!DEMO_MODE && !fb) return toast("Carregando o sistema… só um instante.");
+  if (DEMO_MODE) {
     const found = DEMO_USERS[u];
     if (!found || found.pass !== p) return toast("Usuário ou senha incorretos.");
     user = { name: found.name, role: found.role };
@@ -756,7 +798,7 @@ function renderAdmin() {
     : lic.status === "carencia" ? `venceu há ${-lic.daysLeft} dia(s) · carência: ${lic.graceLeft} dia(s) restante(s)`
     : `venceu há ${-lic.daysLeft} dia(s)`;
   appEl().innerHTML = `
-  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — validade de exemplo neste aparelho</div>`}
+  ${DEMO_MODE ? `<div class="demo-banner">MODO DEMONSTRAÇÃO — validade de exemplo neste aparelho</div>` : ""}
   <div class="wrap" style="max-width:520px">
     <div class="hero"><div class="hero-logo"><img src="assets/logo.svg" alt="Raian Garage"></div>
       <h1>Controle do sistema</h1><p class="hero-sub">RAIAN GARAGE · OLÁ, ${esc(String(user.name).toUpperCase())}</p></div>
@@ -835,7 +877,7 @@ function renderApp() {
   }
   const pending = state.bookings.filter(b => b.status === "pendente").length;
   appEl().innerHTML = `
-  ${FB_ON ? "" : `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho</div>`}
+  ${DEMO_MODE ? `<div class="demo-banner">MODO DEMONSTRAÇÃO — dados de exemplo neste aparelho</div>` : ""}
   ${lic.status === "aviso" ? `<div class="license-banner">⏳ Renovação do sistema em ${lic.daysLeft} dia(s) — fale com o David para renovar.</div>` : ""}
   ${lic.status === "carencia" ? `<div class="license-banner strong">⚠️ Assinatura vencida — período de carência: ${lic.graceLeft} dia(s) restante(s). Renove com o David.</div>` : ""}
   <header class="topbar">
@@ -1373,8 +1415,12 @@ document.addEventListener("click", async e => {
   if (a === "pub-day") { pub.date = id; pub.time = null; return renderPublic(); }
   if (a === "pub-time") { pub.time = id; return renderPublic(); }
   if (a === "pub-submit") return submitBooking();
+  if (a === "boot-retry") { window.location.reload(); return; }
   if (a === "go-login") { view = "login"; return renderLogin(); }
-  if (a === "go-public") { view = "public"; await loadPublic(); return renderPublic(); }
+  if (a === "go-public") {
+    if (!DEMO_MODE && !fb) return toast("Carregando o sistema… só um instante.");
+    view = "public"; await loadPublic(); return renderPublic();
+  }
   if (a === "toggle-pass") {
     const inp = $("#li-pass"); if (!inp) return;
     const show = inp.type === "password";
@@ -1619,12 +1665,12 @@ function bootPaintFromCache() {
 }
 (async function init() {
   const painted = bootPaintFromCache();
-  if (fbConfigured()) {
-    try { await loadFirebase(); FB_ON = true; }
-    catch (e) { /* sem rede/CDN: cai para demonstração com aviso */ }
+  if (!DEMO_MODE) {
+    try { await loadFirebaseWithRetry(); }
+    catch (e) { return renderBootError(); } // sem rede/CDN: erro, nunca demo
   }
   try {
-    if (FB_ON) {
+    if (!DEMO_MODE) {
       const fbUser = await new Promise(resolve => {
         const off = fb.authM.onAuthStateChanged(fb.auth, u => { off(); resolve(u); });
       });
@@ -1663,6 +1709,10 @@ function bootPaintFromCache() {
     }
     cacheWrite(CACHE_LAST_VIEW_KEY, "public");
     await loadPublic(); if (view !== "login") { view = "public"; renderPublic(); }
+  } catch (e) {
+    // Falha inesperada sem nada pintado: erro amigável em vez de tela vazia.
+    // Com cache pintado (vitrine/loja), mantém o que está na tela.
+    if (!painted && !state) renderBootError();
   } finally { bootRefreshing = false; hideBoot(); }
 })();
 }

@@ -1,5 +1,6 @@
 const { JSDOM, requestInterceptor } = require("jsdom");
-// Força MODO DEMONSTRAÇÃO no teste, mesmo com config.js real preenchido
+// Demo SÓ com ?demo=1 explícito; config.js vazio aqui prova que nem
+// config ausente derruba o sistema real pra demonstração (ver fim do teste).
 const demoConfig = requestInterceptor(async (request) => {
   if (request.url.includes("/config.js")) {
     return new Response('window.RAIAN_CONFIG = { firebaseConfig: { apiKey: "", authDomain: "", projectId: "", storageBucket: "", messagingSenderId: "", appId: "" } };', {
@@ -12,7 +13,7 @@ const ok = (n, c) => { c ? pass++ : fail++; console.log((c ? "✓ " : "✗ FALHO
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
-  const dom = await JSDOM.fromURL("http://127.0.0.1:8791/", {
+  const dom = await JSDOM.fromURL("http://127.0.0.1:8791/?demo=1", {
     resources: { interceptors: [demoConfig] }, runScripts: "dangerously", pretendToBeVisual: true
   });
   const w = dom.window, d = w.document;
@@ -280,6 +281,38 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await click('[data-action="logout"]');
   ok("logout limpa cache interno e mantém cache da vitrine",
     !w.localStorage.getItem("rg-cache-internal-v1") && !!w.localStorage.getItem("rg-cache-public-v1"));
+
+  // --- regressão: sem ?demo e sem config, NUNCA cai pra demonstração ---
+  // SDK bloqueado (gstatic fora do ar) + config.js vazio: tem que usar a
+  // config embutida de reserva, tentar de novo e mostrar tela de erro.
+  const fs = require("fs");
+  const appSrc = fs.readFileSync("app.js", "utf8");
+  const cfgSrc = fs.readFileSync("config.js", "utf8");
+  const apiKey = (cfgSrc.match(/apiKey:\s*"([^"]+)"/) || [])[1];
+  ok("config embutida de reserva igual à do config.js",
+    !!apiKey && appSrc.includes("FALLBACK_FIREBASE_CONFIG") && appSrc.includes(apiKey) &&
+    appSrc.includes('projectId: "raian-garage"'));
+  const blockedSdk = requestInterceptor(async (request) => {
+    if (request.url.includes("/config.js")) {
+      return new Response('window.RAIAN_CONFIG = { firebaseConfig: { apiKey: "", projectId: "" } };', {
+        headers: { "Content-Type": "text/javascript" }
+      });
+    }
+    if (request.url.includes("gstatic.com")) return new Response("blocked", { status: 503 });
+  });
+  const dom2 = await JSDOM.fromURL("http://127.0.0.1:8791/", {
+    resources: { interceptors: [blockedSdk] }, runScripts: "dangerously", pretendToBeVisual: true
+  });
+  const d2 = dom2.window.document;
+  for (let i = 0; i < 40 && !d2.body.textContent.includes("Sem conexão com o sistema"); i++) await sleep(300);
+  const txt2 = d2.body.textContent;
+  ok("sem demo + SDK fora do ar: tela de erro com Tentar de novo",
+    txt2.includes("Sem conexão com o sistema") && txt2.includes("Verifique a internet") &&
+    !!d2.querySelector('[data-action="boot-retry"]'));
+  ok("sem demo + falha: nenhum banner/login/dado de demonstração",
+    !txt2.includes("MODO DEMONSTRAÇÃO") && !txt2.includes("demo123") &&
+    !txt2.includes("Lavagem básica") && !d2.querySelector("#li-user"));
+  dom2.window.close();
 
   console.log(`\n${pass} passaram, ${fail} falharam`);
   process.exit(fail ? 1 : 0);
